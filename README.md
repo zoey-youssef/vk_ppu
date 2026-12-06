@@ -1,8 +1,8 @@
 # Vulkan PPU
 
-Implemention of retro picture processing units (just NES for now) implemented as Vulkan compute pipelines.
+Implementation of retro picture processing units (just NES for now) implemented as Vulkan compute pipelines.
 
-Everything is written in ZGAL, the shader and render graph language of my [Vulkan Wrapper](https://github.com/zoey-youssef/zgal/tree/zgal) (a submodule in `external/zgal`): each system's PPU and each game's program (`<game>/<game>.zgal`), whose C++ and shaders the build generates. There's no C++ of its own.
+Everything is written in ZGAL, the shader and render graph language of [zgal](https://github.com/zoey-youssef/zgal), my Vulkan library (a submodule in `external/zgal`): each system's PPU and each game's program (`<game>/<game>.zgal`), whose C++ and shaders the build generates. There's no C++ of its own.
 
 # Systems
 
@@ -14,7 +14,7 @@ supports. They import what they share from `common/ppu.zgal`: showing the pictur
 
 # Building and running
 
-The games' memory dumps, taken from an emulator, are in `<game>/assets` (each system's README lists its files). Each system lists its games in `<system>/games.mk` (`GAMES += ...`), which the Makefile includes, and a new game's dumps in `<game>/assets` are committed like these (`.gitignore` ignores other `.bin` files). Building needs what the wrapper does (the Vulkan SDK, `glslc`, GLFW, GLM and Racket 8). The tools that take new dumps are in [`tools/dump`](tools/dump/README.md).
+The games' memory dumps, taken from an emulator, are in `<game>/assets` (each system's README lists its files). Each system lists its games in `<system>/games.mk` (`GAMES += ...`), which the Makefile includes, and a new game's dumps in `<game>/assets` are committed like these (`.gitignore` ignores other `.bin` files). Building needs what zgal does (the Vulkan SDK, `glslc`, GLFW, GLM and Racket 8). The tools that take new dumps are in [`tools/dump`](tools/dump/README.md).
 
     make                       # builds build/smb3/smb3 and build/batman/batman
     build/smb3/smb3            # in a window (--help for the options)
@@ -50,8 +50,8 @@ test-web` (under Node with Dawn, also on lavapipe), and gets a `test` commit sta
 tests the dump tools: `make test-tools`, and the Mesen dump check (`tools/dump/test/check.sh`, run
 with Mesen 2's Linux release and cc65 from apt; see
 [tools/dump/README.md](tools/dump/README.md#checking-the-script) to run it locally). Commits from
-before the check existed skip it. The runner's setup and the commit listing are the wrapper's
-actions (`external/zgal/.github/actions`), taken from the wrapper the pushed commit pins, so
+before the check existed skip it. The runner's setup and the commit listing are zgal's
+actions (`external/zgal/.github/actions`), taken from the zgal commit the pushed commit pins, so
 every commit is checked with the same setup. A failing check uploads its captured frames and their
 differences as an artifact, and a failing dump check its work directory (the test ROMs, the dumps and the files the check generates).
 
@@ -66,11 +66,11 @@ conclusion in the run's jobs API (matched by the name `test / test <sha>`), link
 Success and failure post as they are; a cancelled, timed-out, missing or unreadable job posts
 `error`, so no commit stays pending.
 
-CI tests the pinned wrapper. A canary (`.github/workflows/canary.yml`, weekly or by hand with
-`gh workflow run canary.yml`) runs the same tests on `main` against the wrapper's newest commit,
+CI tests the pinned zgal. A canary (`.github/workflows/canary.yml`, weekly or by hand with
+`gh workflow run canary.yml`) runs the same tests on `main` against zgal's newest commit,
 to catch breakage before the pin is bumped; nothing depends on it.
 
-# Screnshots
+# Screenshots
 
-![screenshot](screenshots/smb3.png)
-![screenshot](screenshots/batman.png)
+![Super Mario Bros. 3](tests/approved/smb3/1.png)
+![Batman](tests/approved/batman/120.png)
