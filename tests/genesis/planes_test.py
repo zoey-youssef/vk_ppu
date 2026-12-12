@@ -19,20 +19,15 @@ the pixels the reference check skips while the renderer draws no sprites.
 Exits 1 if a case fails.
 """
 
-import importlib.util
 import random
 import struct
-import subprocess
 import sys
 from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from png import write_png
-
-spec = importlib.util.spec_from_file_location("check_scene", "tools/dump/check-scene.py")
-check_scene = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(check_scene)
+import scene_cases
+from scene_cases import check_scene
 
 SCENES = sorted(path.parent.name for path in Path("genesis").glob("*/assets"))
 NAMES = ("vram.bin", "cram.bin", "vsram.bin", "registers.bin")
@@ -69,10 +64,6 @@ class Case:
     def draw(self):
         files = {name: bytes(data) for name, data in self.files.items()}
         return check_scene.genesis(files, self.width, self.height)
-
-
-def mask_path(name):
-    return Path("tests/reference") / f"{name}.mask.png"
 
 
 def scene(name):
@@ -221,34 +212,6 @@ def cases():
     yield drawn("window past the right edge, H32", random_case(17, h40=False, window_x=0x1F))
 
 
-def run(compare, kind):
-    root = Path("build/web/genesis_planes" if kind == "web" else "build/genesis_planes")
-    program = ["node", root / "genesis_planes.zgal.main.js"] if kind == "web" else [root / "genesis_planes"]
-    out = Path("build/screenshots-web" if kind == "web" else "build/screenshots") / "genesis_planes"
-    failed, total = [], 0
-    for name, case, rows in cases():
-        total += 1
-        directory = out / name.replace(" ", "_").replace(",", "")
-        for file, data in case.files.items():
-            (root / "assets").mkdir(parents=True, exist_ok=True)
-            (root / "assets" / file).write_bytes(data)
-        expected, received = directory / "expected.png", directory / "received.png"
-        write_png(expected, case.width, case.height, rows)
-        received.unlink(missing_ok=True)
-        size = ["--width", str(case.width), "--height", str(case.height)]
-        options = ["--frames", "1", "--capture", received, "--validation"]
-        ok = (
-            subprocess.run([*program, *size, *options], check=False).returncode == 0
-            and subprocess.run([compare, expected, received], check=False).returncode == 0
-        )
-        print(f"{'ok  ' if ok else 'FAIL'} genesis planes: {name}", flush=True)
-        if not ok:
-            failed.append(name)
-    print(f"genesis planes: {total - len(failed)}/{total} cases ok", end="")
-    print(f"; failed: {', '.join(failed)}" if failed else "")
-    return 1 if failed else 0
-
-
 def sprite_mask(case):
     """Rows of RGB bytes, white where the case has an opaque sprite pixel and black elsewhere."""
     vram, registers = case.files["vram.bin"], case.files["registers.bin"]
@@ -270,34 +233,14 @@ def sprite_mask(case):
     return rows
 
 
-def write_masks():
-    for name in SCENES:
-        case, path = scene(name), mask_path(name)
-        rows = sprite_mask(case)
-        write_png(path, case.width, case.height, rows)
-        masked = sum(row.count(0xFF) for row in rows) // 3
-        print(f"{path}: {masked} of {case.width * case.height} pixels are a sprite's")
+def masks():
+    scenes = {name: scene(name) for name in SCENES}
+    return {name: (case.width, case.height, sprite_mask(case)) for name, case in scenes.items()}
 
 
-def check_masks():
-    """Whether every committed mask is exactly its scene's sprite pixels."""
-    status = 0
-    for name in SCENES:
-        case, path = scene(name), mask_path(name)
-        if not path.exists():  # Nothing is left out of this scene's reference check
-            continue
-        same = check_scene.read_png(path.read_bytes()) == (case.width, case.height, sprite_mask(case))
-        print(f"{'PASS' if same else 'FAIL'} {path} is the scene's sprite pixels")
-        status = status if same else 1
-    return status
+def options(case):
+    return ["--width", str(case.width), "--height", str(case.height)]
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--write-masks"]:
-        write_masks()
-    elif sys.argv[1:] == ["--check-masks"]:
-        sys.exit(check_masks())
-    elif len(sys.argv) == 3 and sys.argv[2] in ("native", "web"):
-        sys.exit(run(sys.argv[1], sys.argv[2]))
-    else:
-        sys.exit(__doc__)
+    scene_cases.main(__doc__, "genesis planes", "genesis_planes", cases, masks, options)
