@@ -224,6 +224,16 @@ git -C "$repo" config core.hooksPath "$src/tools/git-hooks"
 [ $status -ne 0 ] && [ -z "$(remote_sha no-submodule)" ] && [ -z "$(recorded)" ] && has 'git submodule update'
 result missing-submodule-blocks-the-push $?
 
+# So is it when the GPU detection can't run, which isn't a machine without a GPU
+mkdir -p "$tmp/bare/external/zgal"
+cp -R "$src/external/zgal/tools" "$tmp/bare/external/zgal/"
+printf '#!/bin/sh\nexit 3\n' > "$tmp/bare/external/zgal/tools/gpu-detect.sh"
+git -C "$repo" config core.hooksPath "$tmp/bare/tools/git-hooks"
+push "$(fresh good):refs/heads/no-detect"
+git -C "$repo" config core.hooksPath "$src/tools/git-hooks"
+[ $status -ne 0 ] && [ -z "$(remote_sha no-detect)" ] && [ -z "$(recorded)" ] && has "couldn't look for a GPU"
+result failed-detection-blocks-the-push $?
+
 # A push waits while another run holds the GPU lock (the holder writes the file once it has it)
 export ZGAL_GPU_LOCK=$tmp/held.lock
 "$src/external/zgal/tools/gpu-lock.sh" sleep 3 &
