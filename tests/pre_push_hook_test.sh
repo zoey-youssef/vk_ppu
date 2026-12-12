@@ -38,7 +38,7 @@ git init -q -b main "$tmp/zgal"
 echo old > "$tmp/zgal/pin.txt"
 git -C "$tmp/zgal" add -A
 git -C "$tmp/zgal" commit -q -m old
-git init -q --bare "$tmp/remote.git"
+git init -q --bare -b main "$tmp/remote.git"
 git init -q -b main "$tmp/repo"
 repo=$tmp/repo
 cat > "$repo/Makefile" << 'EOF'
@@ -183,6 +183,37 @@ push "$(fresh good):refs/heads/locked"
     has 'fix or delete that directory' && has "couldn't run the tests"
 result unusable-worktree-blocks-the-push $?
 mv "$lock" "$tmp/index.lock"
+
+# Nor is anything checked out over changes in it
+echo edited > "$repo/.git/ppu-pre-push/state.txt"
+push "$(fresh good):refs/heads/changed"
+[ $status -ne 0 ] && [ -z "$(recorded)" ] && has 'has uncommitted changes' &&
+    [ "$(cat "$repo/.git/ppu-pre-push/state.txt")" = edited ]
+result changed-worktree-blocks-the-push $?
+git -C "$repo/.git/ppu-pre-push" checkout -q state.txt
+
+# A checkout that is itself a submodule (as personal-site's is): the hook works there, and when its
+# pre-push worktree has lost its .git file, where git finds the submodule's repository instead, the
+# push is blocked and the user's uncommitted work and HEAD are left alone
+plain=$repo
+git init -q -b main "$tmp/site"
+git -C "$tmp/site" submodule --quiet add "$tmp/remote.git" ppu
+repo=$tmp/site/ppu
+git -C "$repo" submodule --quiet update --init
+git -C "$repo" config core.hooksPath "$src/tools/git-hooks"
+push "$(fresh good):refs/heads/submodule"
+[ $status -eq 0 ] && [ -n "$(recorded)" ] && [ -n "$(remote_sha submodule)" ]
+result push-from-a-submodule-runs-the-tests $?
+c=$(fresh good)
+mv "$tmp/site/.git/modules/ppu/ppu-pre-push/.git" "$tmp/moved-git-file"
+echo "uncommitted work" > "$repo/state.txt"
+push "$c:refs/heads/submodule-broken"
+[ $status -ne 0 ] && [ -z "$(remote_sha submodule-broken)" ] && [ -z "$(recorded)" ] &&
+    [ "$(cat "$repo/state.txt")" = "uncommitted work" ] &&
+    [ "$(git -C "$repo" symbolic-ref HEAD)" = refs/heads/main ] &&
+    has "isn't this checkout's pre-push worktree"
+result submodule-work-is-never-overwritten $?
+repo=$plain
 
 # Without zgal's scripts (an uninitialised submodule) the push is blocked, not left untested
 mkdir -p "$tmp/bare/tools"

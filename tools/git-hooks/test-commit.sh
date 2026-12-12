@@ -5,8 +5,9 @@
 #   test-commit.sh <git common dir> <commit> <device name> <zgal's tools directory>
 #
 # Exits 1 if the build or a test fails, 2 if the worktree or its submodules can't be set up. A
-# worktree whose directory is gone is made again; one that's there but can't be checked out is left
-# alone, for the user to look at.
+# worktree whose directory is gone is made again. One that's there is only used if it's this
+# checkout's pre-push worktree, without uncommitted changes; anything else is left alone, for the
+# user to look at. Nothing is checked out by force.
 set -u
 
 if [ $# -ne 4 ]; then
@@ -16,8 +17,34 @@ fi
 common=$1 commit=$2 device=$3 zgal_tools=$4
 worktree=$common/ppu-pre-push
 
+# unchanged <directory>: whether the checkout there has no uncommitted changes (to tracked files;
+# its submodules are checked separately, as they may be at another commit's pin)
+unchanged() {
+    local changes
+    changes=$(git -C "$1" status --porcelain --untracked-files=no --ignore-submodules=all) || return 1
+    [ -z "$changes" ] || { echo "pre-push: $1 has uncommitted changes"; return 1; }
+}
+# usable: whether the existing directory is the pre-push worktree, unchanged. Without its .git file,
+# git would search upwards and use the repository around it, whose files, when that is a submodule
+# (core.worktree), are the user's own: so the directory must be its worktree's top, and that a
+# linked worktree of this repository.
+usable() {
+    local here top its_common git_dir
+    here=$(cd "$worktree" && pwd -P) &&
+        top=$(git -C "$worktree" rev-parse --show-toplevel) &&
+        its_common=$(cd "$worktree" && cd "$(git rev-parse --git-common-dir)" && pwd -P) &&
+        git_dir=$(cd "$worktree" && cd "$(git rev-parse --git-dir)" && pwd -P) || return 1
+    [ "$top" = "$here" ] && [ "$its_common" = "$(cd "$common" && pwd -P)" ] &&
+        [ "$git_dir" != "$its_common" ] || {
+        echo "pre-push: $worktree isn't this checkout's pre-push worktree"
+        return 1
+    }
+    unchanged "$worktree" || return 1
+    [ ! -e "$worktree/external/zgal/.git" ] || unchanged "$worktree/external/zgal"
+}
+
 if [ -e "$worktree" ]; then
-    git -C "$worktree" checkout -q --detach --force "$commit"
+    usable && git -C "$worktree" checkout -q --detach "$commit"
 else
     # -f: the path may still be registered, if the directory was deleted by hand
     git --git-dir="$common" worktree add -q -f --detach "$worktree" "$commit"
@@ -27,7 +54,7 @@ fi || {
 }
 cd "$worktree" || exit 2
 # The zgal the commit pins, which zgal's remote must have
-git submodule --quiet update --init --recursive --force || {
+git submodule --quiet update --init --recursive || {
     echo "pre-push: can't check out the submodules $commit pins (is zgal's commit pushed?)"
     exit 2
 }
