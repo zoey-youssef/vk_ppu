@@ -72,6 +72,9 @@ jobs:
         id: build
         run: make -j"$(nproc)" all web build/compare_screenshots
 
+      - name: Test script tests
+        run: make test-scripts
+
       - name: Dump tool tests
         run: make test-tools
 

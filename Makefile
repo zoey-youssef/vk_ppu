@@ -8,6 +8,7 @@
 #                              <game>.zgal.html, or run it headless under Node
 #   make test-web            - capture each game's frames on the web, under Node, and compare them
 #                              with tests/approved
+#   make test-scripts        - test the test scripts themselves (no GPU; separate from make test)
 #   make test-tools          - test the dump tools (tools/dump, Racket and Python; not part of
 #                              make test)
 
@@ -80,7 +81,11 @@ test-tools:
 	python3 tools/dump/test/check-scene-test.py
 	python3 tools/dump/test/import-scene-test.py
 
-.PHONY: all clean test approve-screenshots web test-web test-tools
+# The test scripts' own tests, with stand-in games
+test-scripts:
+	tests/run_screenshot_tests_test.sh
+
+.PHONY: all clean test approve-screenshots web test-web test-tools test-scripts
 
 clean:
 	rm -rf $(OUT)

@@ -5,7 +5,10 @@
 # tests/reference/<game>.tolerance (an integer from 0 to 255, the largest channel difference
 # allowed; 0, pixel-exact, without the file). Run from the repository root via `make test` (native,
 # the programs in build/<game>) or `make test-web` (web, the programs in build/web/<game>, under
-# Node).
+# Node). Ends with a summary line per game: its approved frames that match, then what failed, e.g.
+#     smb3: 8/8 frames ok
+#     batman: 6/8 frames ok; failed: frame 3, frame 60 (not captured)
+# Exits 1 if anything failed.
 #     run_screenshot_tests.sh <compare tool> <received directory> <frames, e.g. 1,2,60> native|web <game>...
 set -u
 compare=$1
@@ -15,7 +18,20 @@ kind=$4
 shift 4
 
 status=0
+summary=""
+# fail <message> <short form for the summary>: records a failure of the current game
+fail() {
+    echo "FAIL $game$1" >&2
+    failed="$failed${failed:+, }$2"
+    status=1
+}
+# summarize <result>: adds the current game's summary line, with its failures
+summarize() {
+    summary="$summary$game: $1${failed:+; failed: $failed}"$'\n'
+}
+
 for game in "$@"; do
+    failed=""
     received="$received_root/$game"
     approved="tests/approved/$game"
     rm -rf "$received"
@@ -25,8 +41,8 @@ for game in "$@"; do
         program=("build/$game/$game")
     fi
     if ! "${program[@]}" --capture-frames "$frames" --capture "$received" --validation; then
-        echo "FAIL $game: capture failed" >&2
-        status=1
+        fail ": capture failed" capture
+        summarize "no frames compared"
         continue
     fi
     reference="tests/reference/$game.png"
@@ -35,11 +51,10 @@ for game in "$@"; do
         tolerance=0
         [ -e "$tolerance_file" ] && tolerance=$(tr -d '[:space:]' < "$tolerance_file")
         if ! [[ "$tolerance" =~ ^[0-9]{1,3}$ ]] || [ $((10#$tolerance)) -gt 255 ]; then
-            echo "FAIL $game: $tolerance_file isn't an integer from 0 to 255" >&2
-            status=1
+            fail ": $tolerance_file isn't an integer from 0 to 255" "reference (bad tolerance)"
         elif [ ! -e "$received/1.png" ]; then
-            echo "FAIL $game: frame 1 wasn't captured, so it can't be compared with $reference" >&2
-            status=1
+            fail ": frame 1 wasn't captured, so it can't be compared with $reference" \
+                "reference (frame 1 not captured)"
         else
             tolerance=$((10#$tolerance))
             # A copy of frame 1 in its own directory, so the comparer's diff image doesn't overwrite
@@ -49,30 +64,34 @@ for game in "$@"; do
             if "$compare" "$reference" "$received/reference/1.png" "$tolerance"; then
                 echo "ok   $game frame 1 against $reference (tolerance $tolerance)"
             else
-                echo "FAIL $game frame 1 against $reference (tolerance $tolerance)" >&2
-                status=1
+                fail " frame 1 against $reference (tolerance $tolerance)" "frame 1 against the reference"
             fi
         fi
     fi
     if ! ls "$approved"/*.png > /dev/null 2>&1; then
-        echo "FAIL $game: no approved screenshots in $approved (make approve-screenshots)" >&2
-        status=1
+        fail ": no approved screenshots in $approved (make approve-screenshots)" "no approved screenshots"
+        summarize "no frames compared"
         continue
     fi
     for image in "$received"/*.png; do
-        [ -e "$approved/$(basename "$image")" ] || { echo "FAIL $game: $image has no approved version" >&2; status=1; }
+        name=$(basename "$image")
+        [ -e "$approved/$name" ] || fail ": $image has no approved version" "frame ${name%.png} (not approved)"
     done
+    matched=0
+    total=0
     for image in "$approved"/*.png; do
         name=$(basename "$image")
+        total=$((total + 1))
         if [ ! -e "$received/$name" ]; then
-            echo "FAIL $game: frame $name wasn't captured" >&2
-            status=1
+            fail ": frame $name wasn't captured" "frame ${name%.png} (not captured)"
         elif "$compare" "$image" "$received/$name"; then
             echo "ok   $game frame ${name%.png}"
+            matched=$((matched + 1))
         else
-            echo "FAIL $game frame ${name%.png}" >&2
-            status=1
+            fail " frame ${name%.png}" "frame ${name%.png}"
         fi
     done
+    summarize "$matched/$total frames ok"
 done
+printf '%s' "$summary"
 exit $status

@@ -26,6 +26,10 @@ Genesis and PC Engine scenes, one frame each from the game harness, go in `<syst
                                # and compares them with tests/approved
     make approve-screenshots   # accepts the last run's frames
     make test-tools            # tests the dump tools (tools/dump, Racket and Python 3)
+    make test-scripts          # tests the test scripts themselves (no GPU)
+
+`make test` and `make test-web` end with a line per game, such as `smb3: 8/8 frames ok`, which names
+any frames that failed.
 
 The games also run on the web (WebGPU), from TypeScript and WGSL the same ZGAL compiles to. That
 needs Node 24 and npm as well.
@@ -51,7 +55,7 @@ commits a working branch has beyond `main`, or those a push to `main` brings (at
 20). Each one is built on Ubuntu 24.04 with clang++, then runs `make test` (natively, on lavapipe,
 Mesa's software Vulkan driver, with validation including synchronization validation) and `make
 test-web` (under Node with Dawn, also on lavapipe), and gets a `test` commit status. The same job
-tests the dump tools: `make test-tools`, and the Mesen dump check (`tools/dump/test/check.sh`, run
+tests the test scripts (`make test-scripts`) and the dump tools: `make test-tools`, and the Mesen dump check (`tools/dump/test/check.sh`, run
 with Mesen 2's Linux release and cc65 from apt; see
 [tools/dump/README.md](tools/dump/README.md#checking-the-script) to run it locally). Commits from
 before the check existed skip it. The runner's setup and the commit listing are zgal's
