@@ -1,0 +1,18 @@
+;; Gunhed: the fortress, from the harness's dump of one frame (assets/info.txt names the
+;; recording and frame). The scene doesn't move.
+;;
+;;     gunhed_fortress                                     in a window
+;;     gunhed_fortress --frames 1 --capture frame.png      headless
+
+(import "../pce.zgal")
+
+(app GunhedFortress
+  (run PceGraph
+    (headless headless)
+    (capture capture)
+    (pictureWidth 256)))
+
+(main GunhedFortress
+  (about "Gunhed's fortress on a PC Engine VDC written as a compute shader")
+  (window "gunhed_fortress" 256 242)
+  (capture captured))

@@ -12,7 +12,7 @@ supports. They import what they share from `common/ppu.zgal`: showing the pictur
 
 - [NES](nes/README.md): `smb3`, `batman`
 - [Genesis](genesis/README.md): `truxton_fortress`, `truxton_base`, `truxton_lightning`
-- [PC Engine](pce/README.md)
+- [PC Engine](pce/README.md): `gunhed_fortress`, `gunhed_towers`, `gunhed_boss`
 
 # Building and running
 

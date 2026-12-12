@@ -12,6 +12,16 @@ line's row of `registers.bin`, which holds the scroll and the settings the line 
 The reference for how the hardware behaves is Beetle PCE Fast, whose pictures the scenes must match.
 Its colours are already sRGB, so they're stored in the picture as they are.
 
+## Scenes
+
+Listed in `pce/games.mk`. A scene is one frame of a game, so it doesn't move. Its program,
+`pce/<scene>/<scene>.zgal`, runs `PceGraph` at its picture's width, on the dumps in
+`pce/<scene>/assets`.
+
+- `gunhed_fortress`, `gunhed_towers`: Gunhed's levels, whose scenery is the background.
+- `gunhed_boss`: a Gunhed boss. It's made of sprites over an empty background, so the picture is
+  black until sprites are drawn.
+
 ## Supported
 
 - The background: 4-bit tiles with 16 palettes, and tile maps (the BAT) of 32, 64 or 128 by 32 or 64
@@ -40,8 +50,12 @@ in Beetle PCE Fast. `tools/dump/check-scene.py` wraps them to the start of VRAM 
 
 ## Tests
 
-`make test` and `make test-web` check the background exactly:
+`make test` and `make test-web` check the background in two ways, both exact:
 
+- Each scene's frame 1 against the emulator's picture, except for the pixels of sprites, which
+  `tests/reference/<scene>.mask.png` marks. `tests/pce/background_test.py --write-masks` writes the
+  masks from the dumps' sprite tables, and `make test-scripts` checks that they still match. Once
+  sprites are drawn, the masks go.
 - `tests/pce/background_test.py` draws the scenes without their sprites, and random memory under each
   tile map size, with scrolls that change every line, lines with layers off, and several display
   widths, and compares each with `tools/dump/check-scene.py`'s redraw on the CPU. The expected and

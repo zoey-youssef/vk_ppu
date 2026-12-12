@@ -1,0 +1,18 @@
+;; Gunhed: the towers, from the harness's dump of one frame (assets/info.txt names the
+;; recording and frame). The scene doesn't move.
+;;
+;;     gunhed_towers                                     in a window
+;;     gunhed_towers --frames 1 --capture frame.png      headless
+
+(import "../pce.zgal")
+
+(app GunhedTowers
+  (run PceGraph
+    (headless headless)
+    (capture capture)
+    (pictureWidth 256)))
+
+(main GunhedTowers
+  (about "Gunhed's towers on a PC Engine VDC written as a compute shader")
+  (window "gunhed_towers" 256 242)
+  (capture captured))

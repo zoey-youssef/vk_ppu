@@ -1,0 +1,18 @@
+;; Gunhed: a boss, from the harness's dump of one frame (assets/info.txt names the
+;; recording and frame). The scene doesn't move.
+;;
+;;     gunhed_boss                                     in a window
+;;     gunhed_boss --frames 1 --capture frame.png      headless
+
+(import "../pce.zgal")
+
+(app GunhedBoss
+  (run PceGraph
+    (headless headless)
+    (capture capture)
+    (pictureWidth 256)))
+
+(main GunhedBoss
+  (about "Gunhed's boss on a PC Engine VDC written as a compute shader")
+  (window "gunhed_boss" 256 242)
+  (capture captured))
