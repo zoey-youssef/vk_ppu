@@ -32,7 +32,8 @@ Listed in `pce/games.mk`. A scene is one frame of a game, so it doesn't move. It
 - The display's width (HDW). A display narrower than the picture is centred in it, and the border's
   colour surrounds the display.
 - Pictures 242 lines high, of the width the scene's program gives: 256 pixels at the 5.37 MHz dot
-  clock. The 7.16 and 10.74 MHz ones' widths are tested only with made-up cases.
+  clock. At 7.16 MHz it's 352 in Beetle PCE Fast, and so in `gth dump`'s dumps, but 341 in Mesen's;
+  at 10.74 MHz it's 512. Those widths are tested only with made-up cases.
 
 ## Not supported
 

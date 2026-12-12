@@ -12,5 +12,6 @@
 
 (main PceBackground
   (about "Draws the PC Engine dump in assets, for tests/pce/background_test.py")
-  (option pictureWidth "--width" "the picture's width: 256, 341 or 512, by the dot clock" #:default 256)
+  (option pictureWidth "--width" "the picture's width by dot clock: 256, 352 (341 in Mesen) or 512"
+          #:default 256)
   (capture captured))

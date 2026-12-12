@@ -172,6 +172,9 @@ def cases():
     yield "tiles past VRAM", *tiles_past_vram(random_case(12))
     yield "display narrower than the picture", *display_width(random_case(13), 24)
     yield "display wider than the picture", *display_width(random_case(14), 34)
+    # The 7.16 MHz dot clock's width in Beetle PCE Fast (and gth dump), then in Mesen, which isn't a
+    # whole number of the shader's 8-pixel workgroups
+    yield "352 pixels", *display_width(random_case(17, width=352), 40, dot_clock=1)
     yield "341 pixels", *display_width(random_case(15, width=341), 40, dot_clock=1)
     yield "512 pixels", *display_width(random_case(16, width=512), 64, dot_clock=2)
 
