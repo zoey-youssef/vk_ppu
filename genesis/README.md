@@ -61,5 +61,7 @@ Listed in `genesis/games.mk`. A scene is one frame of a game, so it doesn't move
 - `tests/genesis/planes_test.py` draws the scenes without their sprites, and random memory under
   each supported scroll mode, plane size and window position, and column scroll beside a window on
   either side, and compares each with
-  `tools/dump/check-scene.py`'s redraw on the CPU. The expected and received pictures are in
+  `tools/dump/check-scene.py`'s redraw on the CPU. `tests/genesis/sprites_test.py` does the same with
+  made-up sprite lists: sizes and flips, priorities, the screen's edges, the limits, and the list's
+  links. The expected and received pictures are in
   `build/screenshots/genesis_planes` (`build/screenshots-web` for the web).

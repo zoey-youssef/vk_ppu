@@ -1,5 +1,5 @@
 ;; Draws whatever Genesis dump is in the assets directory beside it, at a size its options give:
-;; planes_test.py's program, which puts each of its cases there in turn.
+;; the program of planes_test.py and sprites_test.py, which put each of their cases there in turn.
 
 (import "../../genesis/genesis.zgal")
 
@@ -13,7 +13,7 @@
     (pictureHeight pictureHeight)))
 
 (main GenesisPlanes
-  (about "Draws the Genesis dump in assets, for tests/genesis/planes_test.py")
+  (about "Draws the Genesis dump in assets, for planes_test.py and sprites_test.py in tests/genesis")
   (option pictureWidth "--width" "the picture's width: 320 (H40) or 256 (H32)" #:default 320)
   (option pictureHeight "--height" "the picture's height: 224 or 240" #:default 224)
   (capture captured))

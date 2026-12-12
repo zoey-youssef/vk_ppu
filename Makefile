@@ -63,7 +63,7 @@ $(OUT)/compare_screenshots: tests/compare_screenshots.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) -o $@ $< $(CFLAGS) $(ZGAL_CFLAGS)
 
-# The program that draws the Genesis planes test's cases (tests/genesis/planes_test.py)
+# The program that draws the Genesis tests' cases (tests/genesis/planes_test.py and sprites_test.py)
 GENESIS_TEST = tests/genesis/genesis_planes.zgal
 $(eval $(call zgal-program,$(GENESIS_TEST),$(OUT)/genesis_planes,genesis_planes))
 $(eval $(call zgal-web-program,$(GENESIS_TEST),$(OUT)/web/genesis_planes))
@@ -77,6 +77,7 @@ $(eval $(call zgal-web-program,$(PCE_TEST),$(OUT)/web/pce_background))
 test: all $(OUT)/compare_screenshots $(OUT)/genesis_planes/genesis_planes $(OUT)/pce_background/pce_background
 	@status=0; \
 	tests/genesis/planes_test.py $(OUT)/compare_screenshots native || status=1; \
+	tests/genesis/sprites_test.py $(OUT)/compare_screenshots native || status=1; \
 	tests/pce/background_test.py $(OUT)/compare_screenshots native || status=1; \
 	tests/run_screenshot_tests.sh $(OUT)/compare_screenshots $(RECEIVED) $(CAPTURE_FRAMES) native $(GAMES) || status=1; \
 	exit $$status
@@ -85,6 +86,7 @@ test: all $(OUT)/compare_screenshots $(OUT)/genesis_planes/genesis_planes $(OUT)
 test-web: web $(OUT)/compare_screenshots $(OUT)/web/genesis_planes $(OUT)/web/pce_background
 	@status=0; \
 	tests/genesis/planes_test.py $(OUT)/compare_screenshots web || status=1; \
+	tests/genesis/sprites_test.py $(OUT)/compare_screenshots web || status=1; \
 	tests/pce/background_test.py $(OUT)/compare_screenshots web || status=1; \
 	tests/run_screenshot_tests.sh $(OUT)/compare_screenshots $(OUT)/screenshots-web $(CAPTURE_FRAMES) web $(GAMES) || status=1; \
 	exit $$status
