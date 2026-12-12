@@ -3,13 +3,19 @@
 The Genesis's (Mega Drive's) video display processor (VDP), `genesis/genesis.zgal`, is a compute
 shader that draws a frame from the VDP's memory: VRAM, CRAM (colours), VSRAM (vertical scrolls) and
 the registers, loaded from dumps in the layout
-[tools/dump/genesis.md](../tools/dump/genesis.md#output-files) describes. It draws planes A and B
-and the window; sprites come next.
+[tools/dump/genesis.md](../tools/dump/genesis.md#output-files) describes.
 
-Each invocation draws one pixel, in workgroups of 8 x 8 and without shared memory (a 320-pixel line
-wouldn't fit WebGPU's 256 invocations a workgroup). It finds its layers' pixels, then keeps the
-front-most opaque one: plane B, then A or the window, each behind those with priority, over the
-backdrop colour.
+A frame is three passes:
+
+1. `FindSprites`, a single invocation, walks the sprite table's linked list once and writes the
+   sprites, decoded, in the list's order.
+2. `SelectLineSprites`, one invocation a line, picks the first sprites in the list that cover the
+   line, up to the VDP's limit.
+3. `Vdp`, one invocation a pixel, draws the picture, in workgroups of 8 x 8 and without shared memory
+   (a 320-pixel line wouldn't fit WebGPU's 256 invocations a workgroup). It finds its layers' pixels,
+   then keeps the front-most opaque one. From the back: the backdrop colour, plane B, A or the window,
+   sprites, then the same layers' pixels with priority. Where sprites overlap, the first one in the
+   list that is opaque there is the sprites' pixel, even if a later one has priority.
 
 The reference for how the hardware behaves is Genesis Plus GX, whose pictures the scenes must match.
 
@@ -30,12 +36,17 @@ Listed in `genesis/games.mk`. A scene is one frame of a game, so it doesn't move
   16 pixels, including the partial column at the left edge.
 - The window, left or right of a column and above or below a row, and the VDP's bug in plane A's
   first partial column beside a window on the left.
+- Sprites: up to 80 in the list in H40 and 64 in H32, of 1 to 4 cells a side, with palettes, flips and
+  priority, and the first 20 on a line in H40, 16 in H32.
 - 320-pixel (H40) and 256-pixel (H32) pictures, 224 or 240 lines high. The scene's program gives the
   size, and its registers must agree.
 
 ## Not supported
 
-- Sprites.
+- The limit on a line's sprite pixels (320 in H40, 256 in H32): past it, the VDP stops drawing the
+  line's sprites. No scene reaches it.
+- Masking: a sprite at x 0 hiding the ones after it on its lines. The scenes' sprites at x 0 are all
+  above the screen.
 - Shadow and highlight.
 - Register, scroll or colour changes partway through a frame: the whole frame uses the dump's values.
 - The display turned off, the left column blanked, reduced colours (register 0 bit 2 clear),
@@ -44,11 +55,9 @@ Listed in `genesis/games.mk`. A scene is one frame of a game, so it doesn't move
 
 ## Tests
 
-`make test` and `make test-web` check the planes in two ways, both exact:
+`make test` and `make test-web` check the renderer in two ways, both exact:
 
-- Each scene's frame 1 against the emulator's picture, except for the pixels of sprites, which
-  `tests/reference/<scene>.mask.png` marks. `tests/genesis/planes_test.py --write-masks` writes the
-  masks from the dumps' sprite lists, and `make test-scripts` checks that they still match. Once sprites are drawn, the masks go.
+- Each scene's frame 1 against the emulator's picture, every pixel.
 - `tests/genesis/planes_test.py` draws the scenes without their sprites, and random memory under
   each supported scroll mode, plane size and window position, and column scroll beside a window on
   either side, and compares each with

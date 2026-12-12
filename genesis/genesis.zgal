@@ -1,10 +1,10 @@
 ;; The Genesis's (Mega Drive's) video display processor (VDP), as a ZGAL shader and graph that its
 ;; scenes' programs import. It draws a frame from the VDP's memory as tools/dump/genesis.md lays it
-;; out, so emulator dumps load as they are. Planes A and B and the window are drawn; sprites aren't
-;; yet (README.md lists what is supported).
+;; out, so emulator dumps load as they are. README.md lists what is supported.
 ;;
-;; Each invocation draws one pixel on its own, without shared memory: it looks up each layer's tile
-;; map entry and tile, then keeps the front-most opaque pixel.
+;; Three passes: FindSprites walks the sprite table's linked list once, SelectLineSprites picks each
+;; line's sprites from it, and Vdp draws the picture. Each of Vdp's invocations draws one pixel on its
+;; own, without shared memory: it finds each layer's pixel there, then keeps the front-most opaque one.
 
 ;; What every system's PPU shares: Show and rgb565Color
 (import "../common/ppu.zgal")
@@ -22,6 +22,24 @@
 (struct Registers
   (values (array uint8 24)))
 
+;; A sprite of the list, decoded. (x, y) is its top left pixel on the screen: off it when negative.
+(struct Sprite
+  (x int)
+  (y int)
+  (columns uint) ; Its size in cells, 1 to 4 each way
+  (rows uint)
+  (entry uint))  ; Its first cell's, as a tile map entry
+
+;; The sprites in the list's order, which is front to back: up to 80 in H40, 64 in H32
+(struct SpriteList
+  (count uint)
+  (sprites (array Sprite 80)))
+
+;; A line's sprites, as indices into SpriteList, in its order: up to 20 in H40, 16 in H32
+(struct LineSprites
+  (count uint)
+  (indices (array uint 20)))
+
 ;; Which bits of the line pick its horizontal scroll, by register 11's mode: one for the whole
 ;; screen, the first 8 lines' repeated (an invalid mode), one per cell of 8 lines, one per line
 (define scrollLineMasks (array uint 0 7 #xF8 #xFF))
@@ -34,6 +52,66 @@
          [b (bitand (shr word 8) 14)])
     (rgb565Color (bitor (shl r 1) (shr r 3)) (bitor (shl g 2) (shr g 2)) (bitor (shl b 1) (shr b 3)))))
 
+;; Walks the sprite table's linked list, in a single invocation as each sprite names the next. A
+;; sprite is 4 words: its y (9 bits, 128 being the top line); its width and height in cells less 1 (2
+;; bits each) and the next sprite (7 bits); its first cell's tile map entry; and its x (9 bits, 128
+;; being the left column).
+(compute-material FindSprites
+  (workgroup 1)
+  (bindings
+   (vram (buffer Vram))
+   (registers (buffer Registers))
+   (list (buffer SpriteList)))
+
+  (define (vramWord [address : uint]) : uint
+    (bitor (shl (at vram.bytes address) 8) (at vram.bytes (+ address 1))))
+
+  (compute
+   (let* ([h40 (not= (bitand (at registers.values 12) 1) 0)]
+          [limit (if h40 (uint 80) (uint 64))]
+          [table (shl (bitand (at registers.values 5) (if h40 #x7E #x7F)) 9)]
+          ;; The list ends at a link to sprite 0 or past the table, or once it has limit sprites
+          ;; (it may loop)
+          [(count index more)
+           (while ([count (uint 0)] [index (uint 0)] [more #t])
+             (and more (< count limit))
+             (let* ([address (+ table (* index 8))]
+                    [size (vramWord (+ address 2))]
+                    [next (bitand size #x7F)])
+               (write! (at list.sprites count)
+                       (Sprite (- (int (bitand (vramWord (+ address 6)) #x1FF)) 128)
+                               (- (int (bitand (vramWord address) #x1FF)) 128)
+                               (+ (bitand (shr size 10) 3) 1)
+                               (+ (bitand (shr size 8) 3) 1)
+                               (vramWord (+ address 4))))
+               (values (+ count 1) next (and (> next 0) (< next limit)))))])
+     (write! list.count count))))
+
+;; Picks each line's sprites, one invocation a line: the first ones in the list that cover the line,
+;; wherever they are across it, up to the VDP's limit
+(compute-material SelectLineSprites
+  (workgroup 8)
+  (bindings
+   (registers (buffer Registers))
+   (list (buffer SpriteList))
+   (lines (buffer-array LineSprites)))
+  (push (height uint))
+  (compute
+   (let* ([line globalInvocationId.x])
+     ;; The dispatch is rounded up to whole workgroups, but lines has only the picture's
+     (unless (< line height) (return!))
+     (let* ([limit (if (not= (bitand (at registers.values 12) 1) 0) (uint 20) (uint 16))]
+            [(k count)
+             (while ([k (uint 0)] [count (uint 0)])
+               (and (< k list.count) (< count limit))
+               (let* ([sprite (at list.sprites k)]
+                      [row (- (int line) sprite.y)]
+                      [covers (and (>= row 0) (< row (int (* sprite.rows 8))))])
+                 (when covers
+                   (write! (at (.indices (at lines line)) count) k))
+                 (values (+ k 1) (if covers (+ count 1) count))))])
+       (write! (.count (at lines line)) count)))))
+
 ;; Draws the picture. A layer's pixel is its CRAM index in bits 0 to 5 and its priority in bit 6, or
 ;; 0 where it's transparent.
 (compute-material Vdp
@@ -43,6 +121,8 @@
    (cram (buffer Cram))
    (vsram (buffer Vsram))
    (registers (buffer Registers))
+   (list (buffer SpriteList))
+   (lines (buffer-array LineSprites))
    (picture (storage-image)))
 
   (define (vdpRegister [n : uint]) : uint
@@ -100,7 +180,35 @@
            [cell (+ (* (/ y 8) (shl 32 h40)) (/ x 8))])
       (entryPixel (vramWord (+ base (* cell 2))) x y)))
 
+  ;; The sprite's pixel at (x, y) of the screen, 0 outside it. Its cells' tiles follow each other down
+  ;; each column, then across, and flips mirror the whole sprite.
+  (define (spritePixel [sprite : Sprite] [x : uint] [y : uint]) : uint
+    (let* ([column (- (int x) sprite.x)]
+           [row (- (int y) sprite.y)]
+           [width (int (* sprite.columns 8))]
+           [height (int (* sprite.rows 8))])
+      (if (or (< column 0) (>= column width) (< row 0) (>= row height))
+          (uint 0)
+          (let* ([cellX (uint (/ (if (not= (bitand sprite.entry #x0800) 0) (- width 1 column) column) 8))]
+                 [cellY (uint (/ (if (not= (bitand sprite.entry #x1000) 0) (- height 1 row) row) 8))]
+                 [tile (bitand (+ sprite.entry (* cellX sprite.rows) cellY) #x7FF)])
+            ;; entryPixel flips within the cell
+            (entryPixel (bitor (bitand sprite.entry #xF800) tile) (uint column) (uint row))))))
+
+  ;; The pixel of the first of line y's sprites that is opaque at x, whatever its priority
+  (define (spritesPixel [x : uint] [y : uint]) : uint
+    (let* ([count (.count (at lines y))]
+           [(k pixel)
+            (while ([k (uint 0)] [pixel (uint 0)])
+              (and (< k count) (= pixel 0))
+              (values (+ k 1)
+                      (spritePixel (at list.sprites (at (.indices (at lines y)) k)) x y)))])
+      pixel))
+
   (compute
+   ;; The dispatch is rounded up to whole workgroups: past the picture there's no pixel to store and
+   ;; no line to read
+   (unless (all (lessThan (ivec2 globalInvocationId.xy) (image-size picture))) (return!))
    (let* ([x globalInvocationId.x]
           [y globalInvocationId.y]
           ;; The window replaces plane A left or right of a column of 16 pixels (vdpRegister 17), and on
@@ -115,8 +223,11 @@
           [a (if inWindow
                  (windowPixel x y)
                  (planePixel 0 (shl (bitand (vdpRegister 2) #x38) 10) planeLeft x y))]
-          ;; A is in front of B unless only B has priority. Behind both is the backdrop.
-          [front (if (and (not= a 0) (or (>= a 64) (< b 64))) a b)]
+          ;; A is in front of B unless only B has priority. Behind every layer is the backdrop.
+          [plane (if (and (not= a 0) (or (>= a 64) (< b 64))) a b)]
+          ;; Sprites are in front of the planes unless only a plane has priority
+          [sprite (spritesPixel x y)]
+          [front (if (and (not= sprite 0) (or (>= sprite 64) (< plane 64))) sprite plane)]
           [index (if (= front 0) (bitand (vdpRegister 7) 63) (bitand front 63))]
           [color (bitor (shl (at cram.bytes (* index 2)) 8) (at cram.bytes (+ (* index 2) 1)))])
      (store! picture (ivec2 globalInvocationId.xy) (cramColor color)))))
@@ -132,14 +243,21 @@
   (buffer-file cram Cram "cram.bin")
   (buffer-file vsram Vsram "vsram.bin")
   (buffer-file registers Registers "registers.bin")
+  (buffer list SpriteList 1 #:frames per-frame)
+  (buffer lines LineSprites pictureHeight #:frames per-frame)
   (image picture rgba8 (fixed pictureWidth pictureHeight) #:frames per-frame)
   (sampler nearest #:filter nearest)
   ;; Shown in a window; headless, the capture reads the picture
   (target screen (surface #:depth none) #:when (not headless))
 
-  (material vdp Vdp vram cram vsram registers picture #:invocations (pictureWidth pictureHeight))
+  (material finding FindSprites vram registers list #:invocations (1))
+  (material selecting SelectLineSprites registers list lines
+            #:push ((height pictureHeight)) #:invocations (pictureHeight))
+  (material vdp Vdp vram cram vsram registers list lines picture #:invocations (pictureWidth pictureHeight))
   (material showing Show picture (pictureSampler nearest) #:when (not headless))
 
+  (dispatch findSprites finding)
+  (dispatch selectSprites selecting)
   (dispatch render vdp)
   (draw show screen showing 3 #:when (not headless))
   (readback captured picture #:when capture))

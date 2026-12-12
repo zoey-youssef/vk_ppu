@@ -1,7 +1,7 @@
 # ppu
 
 Retro picture processing units as Vulkan compute pipelines, written in ZGAL (zgal, the
-`external/zgal` submodule). The NES, and the Genesis and PC Engine without sprites so far; SNES
+`external/zgal` submodule). The NES, the Genesis, and the PC Engine without sprites so far; SNES
 support is still planned.
 
 ## Build and test

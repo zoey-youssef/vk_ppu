@@ -75,10 +75,10 @@ def check_masks(masks):
 
 def main(usage, title, program_name, cases, masks, options):
     """The command line every renderer test has (see `usage`, its docstring). masks() gives the
-    scenes' masks, as write_masks() takes them."""
-    if sys.argv[1:] == ["--write-masks"]:
+    scenes' masks, as write_masks() takes them; None for a system whose sprites are drawn."""
+    if masks and sys.argv[1:] == ["--write-masks"]:
         write_masks(masks())
-    elif sys.argv[1:] == ["--check-masks"]:
+    elif masks and sys.argv[1:] == ["--check-masks"]:
         sys.exit(check_masks(masks()))
     elif len(sys.argv) == 3 and sys.argv[2] in ("native", "web"):
         sys.exit(run(title, program_name, cases, options, sys.argv[1], sys.argv[2]))

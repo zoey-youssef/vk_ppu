@@ -108,7 +108,6 @@ test-tools:
 # games, and a check that the reference masks cover only sprites
 test-scripts: $(OUT)/compare_screenshots
 	tests/compare_screenshots_test.py $(OUT)/compare_screenshots
-	tests/genesis/planes_test.py --check-masks
 	tests/pce/background_test.py --check-masks
 	tests/run_screenshot_tests_test.sh
 	tests/pre_push_hook_test.sh

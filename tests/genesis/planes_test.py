@@ -2,8 +2,6 @@
 """Tests the Genesis planes and window (genesis/genesis.zgal) against a redraw on the CPU.
 
     tests/genesis/planes_test.py COMPARE native|web     run from the repository root, by make
-    tests/genesis/planes_test.py --write-masks          (re)write the scenes' sprite masks
-    tests/genesis/planes_test.py --check-masks          check them, by make test-scripts (no GPU)
 
 The committed scenes only scroll whole planes, so the cases here are random video memory (from a
 fixed seed) under registers that turn on each scroll mode, plane size and window position, and the
@@ -12,9 +10,6 @@ validation, and must match every pixel of tools/dump/check-scene.py's redraw, wh
 apart from the shader and matches the emulator on the scenes. That redraw leaves out three details
 of the hardware (as Genesis Plus GX draws it); their cases build the expected picture from several
 redraws, see partial_column(), window_bug(), column_scroll_and_window() and first_lines_scroll().
-
-The masks (tests/reference/<scene>.mask.png) are white where the scene has an opaque sprite pixel:
-the pixels the reference check skips while the renderer draws no sprites.
 
 Exits 1 if a case fails.
 """
@@ -212,35 +207,9 @@ def cases():
     yield drawn("window past the right edge, H32", random_case(17, h40=False, window_x=0x1F))
 
 
-def sprite_mask(case):
-    """Rows of RGB bytes, white where the case has an opaque sprite pixel and black elsewhere."""
-    vram, registers = case.files["vram.bin"], case.files["registers.bin"]
-    h40 = case.width == 320
-    sprites = check_scene.genesis_sprites(check_scene.words(vram, ">"), registers, h40)
-
-    def pixel(entry, x, y):
-        """As check-scene.py's, with any opaque pixel 1."""
-        x, y = x ^ 7 if entry & 0x800 else x, y ^ 7 if entry & 0x1000 else y
-        pair = vram[(entry & 0x7FF) * 32 + y * 4 + (x >> 1)]
-        return 0, 1 if (pair & 15 if x & 1 else pair >> 4) else 0
-
-    rows, overflowed = [], False
-    for y in range(case.height):
-        line, overflowed = check_scene.sprite_line(
-            sprites, pixel, y, case.width, 20 if h40 else 16, overflowed
-        )
-        rows.append(b"".join(b"\xff\xff\xff" if opaque else b"\0\0\0" for _, opaque in line))
-    return rows
-
-
-def masks():
-    scenes = {name: scene(name) for name in SCENES}
-    return {name: (case.width, case.height, sprite_mask(case)) for name, case in scenes.items()}
-
-
 def options(case):
     return ["--width", str(case.width), "--height", str(case.height)]
 
 
 if __name__ == "__main__":
-    scene_cases.main(__doc__, "genesis planes", "genesis_planes", cases, masks, options)
+    scene_cases.main(__doc__, "genesis planes", "genesis_planes", cases, None, options)

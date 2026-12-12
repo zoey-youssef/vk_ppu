@@ -1,6 +1,6 @@
 # Vulkan PPU
 
-Implementation of retro picture processing units (the NES, and the Genesis and PC Engine without sprites so far) implemented as Vulkan compute pipelines.
+Implementation of retro picture processing units (the NES, the Genesis, and the PC Engine without sprites so far) implemented as Vulkan compute pipelines.
 
 Everything is written in ZGAL, the shader and render graph language of [zgal](https://github.com/zoey-youssef/zgal), my Vulkan library (a submodule in `external/zgal`): each system's PPU and each game's program (`<game>/<game>.zgal`, or `<system>/<scene>/<scene>.zgal`), whose C++ and shaders the build generates. There's no C++ of its own.
 
