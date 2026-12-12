@@ -1,6 +1,6 @@
-# Each game is a ZGAL program (<game>/<game>.zgal, importing its system's PPU, e.g. nes/nes.zgal),
-# built with the wrapper's rules (zgal.mk) into build/<game>/<game>, with its memory dumps
-# (<game>/assets) beside it.
+# Each game is a ZGAL program (<game>/<game>.zgal, or a scene's <system>/<scene>/<scene>.zgal,
+# importing its system's PPU, e.g. nes/nes.zgal), built with the wrapper's rules (zgal.mk) into
+# build/<game>/<game>, with its memory dumps (the assets directory beside its .zgal file) beside it.
 #   make                     - build every game
 #   make test                - capture each game's frames and compare them with tests/approved
 #   make approve-screenshots - accept the frames captured by the last run
@@ -37,12 +37,15 @@ include $(ZGAL_ROOT)/zgal.mk
 GAMES :=
 include $(sort $(wildcard */games.mk))
 
-$(foreach game,$(GAMES),$(eval $(call zgal-program,$(game)/$(game).zgal,$(OUT)/$(game),$(game),-lglfw)))
+# $(call game-source,<game>): the game's .zgal file, at the top level or in its system's directory
+game-source = $(or $(firstword $(wildcard $(1)/$(1).zgal */$(1)/$(1).zgal)),$(error No $(1)/$(1).zgal or <system>/$(1)/$(1).zgal for the game $(1)))
+
+$(foreach game,$(GAMES),$(eval $(call zgal-program,$(call game-source,$(game)),$(OUT)/$(game),$(game),-lglfw)))
 
 all: $(foreach game,$(GAMES),$(OUT)/$(game)/$(game))
 
 # For the web (WebGPU): the same games, compiled to TypeScript and WGSL and built to JavaScript
-$(foreach game,$(GAMES),$(eval $(call zgal-web-program,$(game)/$(game).zgal,$(OUT)/web/$(game))))
+$(foreach game,$(GAMES),$(eval $(call zgal-web-program,$(call game-source,$(game)),$(OUT)/web/$(game))))
 
 web: $(foreach game,$(GAMES),$(OUT)/web/$(game))
 

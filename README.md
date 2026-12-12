@@ -2,7 +2,7 @@
 
 Implementation of retro picture processing units (just NES for now) implemented as Vulkan compute pipelines.
 
-Everything is written in ZGAL, the shader and render graph language of [zgal](https://github.com/zoey-youssef/zgal), my Vulkan library (a submodule in `external/zgal`): each system's PPU and each game's program (`<game>/<game>.zgal`), whose C++ and shaders the build generates. There's no C++ of its own.
+Everything is written in ZGAL, the shader and render graph language of [zgal](https://github.com/zoey-youssef/zgal), my Vulkan library (a submodule in `external/zgal`): each system's PPU and each game's program (`<game>/<game>.zgal`, or `<system>/<scene>/<scene>.zgal`), whose C++ and shaders the build generates. There's no C++ of its own.
 
 # Systems
 
@@ -18,7 +18,8 @@ The games' memory dumps, taken from an emulator, are in `<game>/assets` (each sy
 
 Genesis and PC Engine scenes, one frame each from the game harness, go in `<system>/<scene>/assets`
 (`genesis/`, `pce/`), with the emulator's picture in `tests/reference/<scene>.png`:
-[Importing a scene](tools/dump/README.md#importing-a-scene).
+[Importing a scene](tools/dump/README.md#importing-a-scene). The scene's program goes beside its
+`assets`, as `<system>/<scene>/<scene>.zgal`, and `<system>/games.mk` lists the scene's name.
 
     make                       # builds build/smb3/smb3 and build/batman/batman
     build/smb3/smb3            # in a window (--help for the options)
