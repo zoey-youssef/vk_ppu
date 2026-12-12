@@ -6,9 +6,7 @@
 The scenes' own sprites are checked against the emulator's pictures. The cases here are made-up
 sprite lists over random planes (planes_test.py's), each for something the scenes leave out or could
 hide. They're drawn by the genesis_planes program, with validation, and must match every pixel of
-tools/dump/check-scene.py's redraw. That redraw also draws two things the renderer doesn't (the limit
-on a line's sprite pixels, and masking by sprites at x 0), so no case may depend on them: drawable()
-checks.
+tools/dump/check-scene.py's redraw, but for one rule that redraw leaves out, see first_line_masked().
 
 Exits 1 if a case fails.
 """
@@ -21,7 +19,6 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import scene_cases
 from planes_test import SPRITES, options, random_case
-from scene_cases import check_scene
 
 FLIP_X, FLIP_Y, PRIORITY = 0x800, 0x1000, 0x8000
 
@@ -41,17 +38,6 @@ def with_sprites(case, sprites, links=None, table=SPRITES):
         for n, value in enumerate((y + 128 & 511, size, entry, x + 128 & 511)):
             words.append(("vram.bin", table // 2 + index * 4 + n, value))
     return case.changed(words=words)
-
-
-def drawable(case):
-    """The case, if no line reaches the limit of sprite pixels or has a sprite at x 0."""
-    h40, table = case.width == 320, check_scene.words(case.files["vram.bin"], ">")
-    sprites = check_scene.genesis_sprites(table, case.files["registers.bin"], h40)
-    for y in range(case.height):
-        line = [s for s in sprites if s[1] <= y < s[1] + s[3] * 8][: 20 if h40 else 16]
-        if sum(s[2] * 8 for s in line) >= case.width or any(s[0] == -128 for s in line):
-            raise ValueError(f"line {y} needs what the renderer doesn't draw")
-    return case
 
 
 def entries(seed):
@@ -78,11 +64,18 @@ def sizes(flips):
     ]
 
 
+def first_line_masked(case, masked):
+    """A case whose last line overflows and whose first line starts with a sprite at x 0, and the
+    picture: the sprite masks, as the frame before ended with the same last line. `masked` is the case
+    without the sprites this hides, for the first line."""
+    return case, masked.draw()[:1] + case.draw()[1:]
+
+
 def cases():
     """(name, case, expected rows) of every case."""
 
     def drawn(name, case):
-        return name, drawable(case), case.draw()
+        return name, case, case.draw()
 
     for name, flips in (("", 0), (", flipped x", FLIP_X), (", flipped y", FLIP_Y), (", flipped both", FLIP_X | FLIP_Y)):
         yield drawn(f"sprite sizes{name}", with_sprites(random_case(30), sizes(flips)))
@@ -131,6 +124,47 @@ def cases():
             f"sprite link past the table, {mode}",
             with_sprites(random_case(38, h40=h40), full, {9: whole}),
         )
+
+        # The limit of pixels. Lines 20 on: exactly reached by a whole sprite, so the next isn't drawn.
+        # Lines 80 on: reached partway through a sprite, flipped or not, which loses its right part.
+        # Sprites beside the screen count.
+        width, wide = (320, 10) if h40 else (256, 8)
+        visible = PRIORITY | 0x4000
+        full_line = [sprite(330, 20 + i % 2, 4, 2, 1) for i in range(wide - 1)]
+        full_line += [sprite(40, 20, 4, 2, visible | 0x111), sprite(100, 18, 4, 3, visible | 0x133)]
+        for y, flip in ((80, 0), (120, FLIP_X)):
+            full_line += [sprite(200, y, 4, 1, visible | flip | 0x199)]  # Keeps its right part
+            full_line += [sprite(330, y, 4, 1, 1)] * (wide - 2) + [sprite(330, y, 1, 1, 1)]
+            full_line += [sprite(60, y, 4, 1, visible | flip | 0x155), sprite(120, y, 1, 1, visible | 0x177)]
+        yield drawn(f"line's limit of pixels, {mode}", with_sprites(random_case(42, h40=h40), full_line))
+
+        # Masks. Each group: what comes before the mask on its lines, the mask, and what it may hide
+        def hideable(y, rows=1):
+            return sprite(150, y, 4, rows, visible | 0x200 + y)
+
+        masks = [sprite(-128, 10), sprite(-128, 10), hideable(10)]  # None at another x before: hide nothing
+        masks += [sprite(20, 40, 1, 2, visible | 7), sprite(-128, 44, 1, 1), hideable(40, 2)]
+        masks += [sprite(350, 70), sprite(-128, 70), hideable(70)]  # Beside the screen is enough
+        masks += [sprite(-128, 100), sprite(60, 100, 1, 1, visible | 9), sprite(-128, 100), hideable(100)]
+        # Nothing before it on its lines, but the line above overflows: hides on its first line only
+        masks += [sprite(330, 125, 4, 1, 1)] * wide + [sprite(-128, 133, 1, 1), hideable(130, 2)]
+        # A masked sprite still uses up pixels, so these lines overflow and the one after them masks
+        masks += [sprite(330, 160), sprite(-128, 160)] + [sprite(330, 160, 4, 1, 1)] * wide
+        masks += [sprite(-128, 168), hideable(168)]
+        # A line whose sprites reach its limit of pixels only past its limit of sprites doesn't overflow
+        masks += [sprite(330, 190)] * limit + [sprite(330, 190, 4)] * wide + [sprite(-128, 198), hideable(198)]
+        yield drawn(f"sprite masks, {mode}", with_sprites(random_case(43, h40=h40), masks))
+
+        for tall, name in ((False, mode), (True, f"{mode}, 240 lines")):
+            case = random_case(44, h40=h40, tall=tall)
+            bottom = [sprite(330, case.height - 1, 4, 1, 1)] * wide
+            mask = bottom + [sprite(-128, 0)]
+            yield (
+                f"mask on the first line, {name}",
+                *first_line_masked(
+                    with_sprites(case, mask + [hideable(0, 2)]), with_sprites(case, mask)
+                ),
+            )
 
     # The links' order, not the table's, says which sprite is in front and which are drawn
     pile = [sprite(60 + i * 5, 60 + i * 3, 3, 3, PRIORITY | entry & 0x7FFF) for i, entry in zip(range(8), entries(39))]

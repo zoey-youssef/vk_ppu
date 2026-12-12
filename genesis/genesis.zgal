@@ -35,9 +35,10 @@
   (count uint)
   (sprites (array Sprite 80)))
 
-;; A line's sprites, as indices into SpriteList, in its order: up to 20 in H40, 16 in H32
+;; The sprites drawn on a line, as indices into SpriteList, in its order: up to 20 in H40, 16 in H32
 (struct LineSprites
   (count uint)
+  (cut uint) ; How many pixels the last one loses on its right to the line's limit of pixels
   (indices (array uint 20)))
 
 ;; Which bits of the line pick its horizontal scroll, by register 11's mode: one for the whole
@@ -88,7 +89,8 @@
      (write! list.count count))))
 
 ;; Picks each line's sprites, one invocation a line: the first ones in the list that cover the line,
-;; wherever they are across it, up to the VDP's limit
+;; wherever they are across it, up to the VDP's limits of sprites and of their pixels, or up to one
+;; that masks the rest
 (compute-material SelectLineSprites
   (workgroup 8)
   (bindings
@@ -96,21 +98,51 @@
    (list (buffer SpriteList))
    (lines (buffer-array LineSprites)))
   (push (height uint))
+
+  (define (covers [k : uint] [line : uint]) : bool
+    (let* ([row (- (int line) (.y (at list.sprites k)))])
+      (and (>= row 0) (< row (int (* (.rows (at list.sprites k)) 8))))))
+
+  ;; Whether the line's sprites reach its limit of pixels. Hidden and masked sprites use them up too,
+  ;; so this doesn't depend on the line before.
+  (define (overflows [line : uint] [maxSprites : uint] [maxPixels : uint]) : bool
+    (let* ([(k count pixels)
+            (while ([k (uint 0)] [count (uint 0)] [pixels (uint 0)])
+              (and (< k list.count) (< count maxSprites) (< pixels maxPixels))
+              (let* ([covering (covers k line)])
+                (values (+ k 1)
+                        (if covering (+ count 1) count)
+                        (if covering (+ pixels (* (.columns (at list.sprites k)) 8)) pixels))))])
+      (>= pixels maxPixels)))
+
   (compute
    (let* ([line globalInvocationId.x])
      ;; The dispatch is rounded up to whole workgroups, but lines has only the picture's
      (unless (< line height) (return!))
-     (let* ([limit (if (not= (bitand (at registers.values 12) 1) 0) (uint 20) (uint 16))]
-            [(k count)
-             (while ([k (uint 0)] [count (uint 0)])
-               (and (< k list.count) (< count limit))
-               (let* ([sprite (at list.sprites k)]
-                      [row (- (int line) sprite.y)]
-                      [covers (and (>= row 0) (< row (int (* sprite.rows 8))))])
-                 (when covers
+     (let* ([h40 (not= (bitand (at registers.values 12) 1) 0)]
+            [maxSprites (if h40 (uint 20) (uint 16))]
+            [maxPixels (if h40 (uint 320) (uint 256))]
+            ;; A sprite at x 0 of the table (-128 here) masks the ones after it, if the line has had a
+            ;; sprite at another x, or if the line before overflowed. The line before the first is
+            ;; the last of the frame before, which is taken to have been the same as this one.
+            [previous (if (= line 0) (- height 1) (- line 1))]
+            [(k count pixels canMask masked)
+             (while ([k (uint 0)] [count (uint 0)] [pixels (uint 0)]
+                     [canMask (overflows previous maxSprites maxPixels)] [masked #f])
+               (and (< k list.count) (< count maxSprites) (< pixels maxPixels) (not masked))
+               (let* ([covering (covers k line)]
+                      [atZero (= (.x (at list.sprites k)) -128)]
+                      [masks (and covering atZero canMask)]
+                      [taken (and covering (not masks))])
+                 (when taken
                    (write! (at (.indices (at lines line)) count) k))
-                 (values (+ k 1) (if covers (+ count 1) count))))])
-       (write! (.count (at lines line)) count)))))
+                 (values (+ k 1)
+                         (if taken (+ count 1) count)
+                         (if taken (+ pixels (* (.columns (at list.sprites k)) 8)) pixels)
+                         (or canMask (and covering (not atZero)))
+                         masks)))])
+       (write! (.count (at lines line)) count)
+       (write! (.cut (at lines line)) (if (> pixels maxPixels) (- pixels maxPixels) (uint 0)))))))
 
 ;; Draws the picture. A layer's pixel is its CRAM index in bits 0 to 5 and its priority in bit 6, or
 ;; 0 where it's transparent.
@@ -180,14 +212,14 @@
            [cell (+ (* (/ y 8) (shl 32 h40)) (/ x 8))])
       (entryPixel (vramWord (+ base (* cell 2))) x y)))
 
-  ;; The sprite's pixel at (x, y) of the screen, 0 outside it. Its cells' tiles follow each other down
-  ;; each column, then across, and flips mirror the whole sprite.
-  (define (spritePixel [sprite : Sprite] [x : uint] [y : uint]) : uint
+  ;; The sprite's pixel at (x, y) of the screen, 0 outside it or in its last cut columns. Its cells'
+  ;; tiles follow each other down each column, then across, and flips mirror the whole sprite.
+  (define (spritePixel [sprite : Sprite] [cut : uint] [x : uint] [y : uint]) : uint
     (let* ([column (- (int x) sprite.x)]
            [row (- (int y) sprite.y)]
            [width (int (* sprite.columns 8))]
            [height (int (* sprite.rows 8))])
-      (if (or (< column 0) (>= column width) (< row 0) (>= row height))
+      (if (or (< column 0) (>= column (- width (int cut))) (< row 0) (>= row height))
           (uint 0)
           (let* ([cellX (uint (/ (if (not= (bitand sprite.entry #x0800) 0) (- width 1 column) column) 8))]
                  [cellY (uint (/ (if (not= (bitand sprite.entry #x1000) 0) (- height 1 row) row) 8))]
@@ -202,7 +234,9 @@
             (while ([k (uint 0)] [pixel (uint 0)])
               (and (< k count) (= pixel 0))
               (values (+ k 1)
-                      (spritePixel (at list.sprites (at (.indices (at lines y)) k)) x y)))])
+                      (spritePixel (at list.sprites (at (.indices (at lines y)) k))
+                                   (if (= (+ k 1) count) (.cut (at lines y)) (uint 0))
+                                   x y)))])
       pixel))
 
   (compute
