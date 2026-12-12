@@ -1,0 +1,152 @@
+;; The PC Engine's video hardware, as a ZGAL shader and graph that its scenes' programs import: the
+;; HuC6270 video display controller (VDC), which makes the picture, and the HuC6260 video colour
+;; encoder (VCE), which holds its colours. It draws a frame from their memories as
+;; tools/dump/README.md ("PC Engine") lays them out, so emulator dumps load as they are. The
+;; background is drawn; sprites aren't yet (README.md lists what is supported).
+;;
+;; Each invocation draws one pixel on its own, without shared memory, from the registers its line was
+;; drawn with.
+
+;; What every system's PPU shares: Show
+(import "../common/ppu.zgal")
+
+;; 32K words, which hold the block attribute table (BAT, the background's tile map, at address 0)
+;; and the tiles
+(struct Vram
+  (words (array uint16 32768)))
+;; 512 colours, 0000000gggrrrbbb each: 16 background palettes of 16, then 16 for sprites
+(struct Palette
+  (colors (array uint16 512)))
+
+;; The sprite attribute table (SAT): 64 sprites. Loaded with the rest, but not drawn yet.
+(struct Sprite
+  (y uint16)
+  (x uint16)
+  (pattern uint16)
+  (attributes uint16))
+(struct Sat
+  (sprites (array Sprite 64)))
+
+;; The state a line was drawn with. The scroll is the one the VDC latched for the line, so a frame
+;; that changes it partway down needs nothing more than its rows.
+(struct LineRegisters
+  (control uint16)            ; CR
+  (rasterCompare uint16)      ; RCR
+  (scrollXWritten uint16)     ; BXR
+  (scrollYWritten uint16)     ; BYR
+  (memoryWidthWritten uint16) ; MWR
+  (horizontalSync uint16)     ; HSR
+  (horizontalDisplay uint16)  ; HDR: the display width (HDW) in bits 0 to 6, in tiles less 1
+  (verticalSync uint16)       ; VPR
+  (verticalDisplay uint16)    ; VDW
+  (verticalEnd uint16)        ; VCR
+  (scrollX uint16)
+  (scrollY uint16)            ; The background's row on this line, so it counts the lines too
+  (flags uint16)              ; The line* constants below
+  (line uint16)               ; Counted from the first displayed line
+  (memoryWidth uint16)        ; MWR: the BAT's width in bits 4 and 5, its height in bit 6
+  (colorControl uint16))      ; The VCE's control register
+
+;; The picture's 242 lines: the VDC's 14 to 255
+(struct Registers
+  (lines (array LineRegisters 242)))
+
+;; LineRegisters.flags
+(define lineBackground 1) ; The background is on
+(define lineSprites 2)    ; Sprites are on
+(define lineBurst 4)      ; The VDC is off for the whole frame (burst mode)
+(define lineDisplayed 8)  ; The line is in the display, not its border above or below
+
+;; The colour around the display: the first sprite palette's colour 0
+(define borderColor 256)
+
+;; A palette colour as Beetle PCE Fast shows it: each 3-bit channel is widened to RGB565, then to 8
+;; bits. The result is sRGB, which is what a picture holds, so it's stored as it is (pictureColor is
+;; for linear colours).
+(define (vceColor [word : uint]) : vec4
+  (let* ([g (bitand (shr word 6) 7)]
+         [r (bitand (shr word 3) 7)]
+         [b (bitand word 7)]
+         [r5 (bitor (shl r 2) (shr r 1))]
+         [g6 (bitor (shl g 3) g)]
+         [b5 (bitor (shl b 2) (shr b 1))])
+    (vec4 (/ (vec3 (float (bitor (shl r5 3) (shr r5 2)))
+                   (float (bitor (shl g6 2) (shr g6 4)))
+                   (float (bitor (shl b5 3) (shr b5 2))))
+             255.0)
+          1.0)))
+
+;; Draws the picture
+(compute-material Vdc
+  (workgroup 8 8)
+  (bindings
+   (vram (buffer Vram))
+   (palette (buffer Palette))
+   (registers (buffer Registers))
+   (picture (storage-image)))
+
+  ;; The background's pixel at (x, y) of its map, which repeats: its palette index, or 0 where it's
+  ;; transparent. A BAT entry is the palette (4 bits) and the tile (12 bits). A tile is 16 words: a
+  ;; word per row with bit planes 0 (low byte) and 1 (high byte), then one per row with planes 2 and 3.
+  (define (backgroundPixel [memoryWidth : uint] [x : uint] [y : uint]) : uint
+    (let* ([columnBits (min (+ 5 (bitand (shr memoryWidth 4) 3)) 7)] ; 32, 64, 128 or 128 tiles
+           [rows (if (= (bitand memoryWidth #x40) 0) (uint 32) (uint 64))]
+           [column (bitand (/ x 8) (- (shl (uint 1) columnBits) 1))]
+           [row (bitand (/ y 8) (- rows 1))]
+           [entry (at vram.words (+ (shl row columnBits) column))]
+           [tile (bitand entry #xFFF)])
+      ;; Tiles from 2048 on are past the 32K words of VRAM, where nothing can be written
+      (if (>= tile 2048)
+          (uint 0)
+          (let* ([address (+ (* tile 16) (bitand y 7))]
+                 [low (shr (at vram.words address) (- 7 (bitand x 7)))]
+                 [high (shr (at vram.words (+ address 8)) (- 7 (bitand x 7)))]
+                 [value (bitor (bitand low 1)
+                               (bitand (shr low 7) 2)
+                               (shl (bitand high 1) 2)
+                               (shl (bitand (shr high 8) 1) 3))])
+            (if (= value 0)
+                (uint 0)
+                (bitor value (shl (shr entry 12) 4)))))))
+
+  (compute
+   (let* ([x globalInvocationId.x]
+          [y globalInvocationId.y]
+          [state (at registers.lines y)]
+          [width (* (+ (bitand state.horizontalDisplay #x7F) 1) 8)]
+          ;; A display narrower than the picture is centred in it
+          [pictureWidth (uint (.x (image-size picture)))]
+          [left (if (< width pictureWidth) (/ (- pictureWidth width) 2) (uint 0))]
+          [displayed (and (= (bitand state.flags (bitor lineDisplayed lineBurst)) lineDisplayed)
+                          (>= x left)
+                          (< (- x left) width))]
+          [index (cond [(not displayed) (uint borderColor)]
+                       [(not= (bitand state.flags lineBackground) 0)
+                        (backgroundPixel state.memoryWidth (+ (- x left) state.scrollX) state.scrollY)]
+                       ;; Behind sprites alone is the border's colour; with both off, colour 0
+                       [(not= (bitand state.flags lineSprites) 0) (uint borderColor)]
+                       [else (uint 0)])])
+     (store! picture (ivec2 globalInvocationId.xy) (vceColor (at palette.colors index))))))
+
+;; Draws a scene from the files of its assets. The scene gives the picture's width, as images are
+;; sized before the registers are read: the dump's, which its dot clock sets (256 at 5.37 MHz). The
+;; height is always Registers' 242 lines.
+(graph PceGraph
+  (parameter headless bool)
+  (parameter capture bool)
+  (parameter pictureWidth uint)
+  (buffer-file vram Vram "vram.bin")
+  (buffer-file palette Palette "palette.bin")
+  (buffer-file sat Sat "sat.bin")
+  (buffer-file registers Registers "registers.bin")
+  (image picture rgba8 (fixed pictureWidth 242) #:frames per-frame)
+  (sampler nearest #:filter nearest)
+  ;; Shown in a window; headless, the capture reads the picture
+  (target screen (surface #:depth none) #:when (not headless))
+
+  (material vdc Vdc vram palette registers picture #:invocations (pictureWidth 242))
+  (material showing Show picture (pictureSampler nearest) #:when (not headless))
+
+  (dispatch render vdc)
+  (draw show screen showing 3 #:when (not headless))
+  (readback captured picture #:when capture))

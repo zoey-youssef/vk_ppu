@@ -1,6 +1,6 @@
 # Vulkan PPU
 
-Implementation of retro picture processing units (the NES, and the Genesis without sprites so far) implemented as Vulkan compute pipelines.
+Implementation of retro picture processing units (the NES, and the Genesis and PC Engine without sprites so far) implemented as Vulkan compute pipelines.
 
 Everything is written in ZGAL, the shader and render graph language of [zgal](https://github.com/zoey-youssef/zgal), my Vulkan library (a submodule in `external/zgal`): each system's PPU and each game's program (`<game>/<game>.zgal`, or `<system>/<scene>/<scene>.zgal`), whose C++ and shaders the build generates. There's no C++ of its own.
 
@@ -12,6 +12,7 @@ supports. They import what they share from `common/ppu.zgal`: showing the pictur
 
 - [NES](nes/README.md): `smb3`, `batman`
 - [Genesis](genesis/README.md): `truxton_fortress`, `truxton_base`, `truxton_lightning`
+- [PC Engine](pce/README.md)
 
 # Building and running
 
@@ -31,8 +32,8 @@ Genesis and PC Engine scenes, one frame each from the game harness, go in `<syst
     make test-scripts          # tests the comparer, test scripts, masks and pre-push hook (no GPU)
 
 `make test` and `make test-web` end with a line per game, such as `smb3: 8/8 frames ok`, which names
-any frames that failed. Before those, the Genesis planes test prints its own
-([genesis/README.md](genesis/README.md#tests)).
+any frames that failed. Before those, the Genesis planes test and the PC Engine background test print
+their own ([genesis/README.md](genesis/README.md#tests), [pce/README.md](pce/README.md#tests)).
 
 The games also run on the web (WebGPU), from TypeScript and WGSL the same ZGAL compiles to. That
 needs Node 24 and npm as well, and the first `make web` downloads the wasi-sdk zgal pins into
