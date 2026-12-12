@@ -31,6 +31,14 @@ dump() {
   fi
 }
 
+# The docs link to the harness's docs at the commit CI pins, which define the formats checked here.
+root="$here/../../.."
+pin=$(sed -n 's/^ *HARNESS_SHA: *//p' "$root/.github/workflows/test.yml")
+links=$(cd "$root" && cat CLAUDE.md tools/dump/README.md tools/dump/genesis.md |
+  grep -o 'game-transformer-harness/blob/[^/]*' | sort -u)
+[ "$links" = "game-transformer-harness/blob/$pin" ] ||
+  fail "the docs' harness links aren't all at HARNESS_SHA ($pin): $links"
+
 racket "$here/genesis-test-rom.rkt" "$work/genesis-test.md"
 racket "$here/genesis-test-rom.rkt" --animated "$work/genesis-animated.md"
 # pce_rom NAME [ca65 options]

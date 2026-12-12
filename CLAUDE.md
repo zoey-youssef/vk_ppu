@@ -30,4 +30,6 @@ runs `make test` and `make test-web` on the Mac's.
 - [genesis/README.md](genesis/README.md): the Genesis VDP, its scenes, what it supports and its tests
 - [tools/dump/README.md](tools/dump/README.md): which tool dumps which system, checking and
   importing a scene from the harness, and ROM licensing
-- [tools/dump/genesis.md](tools/dump/genesis.md): Genesis and Sega CD dump formats
+- [tools/dump/genesis.md](tools/dump/genesis.md): the Sega CD dump tools and their files
+- [The harness's docs/dump.md](https://github.com/zoey-youssef/game-transformer-harness/blob/b76a84043ec22ec8ca4ad40bee3135d7127b3618/docs/dump.md):
+  defines the Genesis and PC Engine dump formats (every file, field and `info.txt` key)

@@ -17,10 +17,10 @@ the emulator's own picture of that frame.
 [game-transformer-harness](https://github.com/zoey-youssef/game-transformer-harness) runs
 libretro cores at pinned builds of its own forks, records play, and replays a recording
 deterministically. Its `gth dump` command replays a recording to a frame (or runs a ROM from
-power-on, for test ROMs) and writes this directory's file layouts: Genesis ones as in
-[genesis.md](genesis.md), PC Engine ones as in "PC Engine" below, with `screenshot.png` (the
-core's own frame) and `info.txt`. Its `docs/dump.md` is the interface: the command line, every
-key of `info.txt`, and where its files differ from these tools'. In short:
+power-on, for test ROMs) and writes the frame's video memory and registers, with
+`screenshot.png` (the core's own frame) and `info.txt`. Its [docs/dump.md][gth-dump] is the
+interface and defines the formats: the command line, every key of `info.txt`, and every file of
+a [Genesis][gth-genesis] and a [PC Engine][gth-pce] dump. `info.txt`'s `formatVersion` goes up when a format changes; ppu reads version 1. In short:
 
 - Memory and registers are the frame's end values (`perLine=no` in `info.txt`), so a frame that
   changes registers or palette mid-frame (a raster split) shows only its final values, and no
@@ -35,6 +35,10 @@ key of `info.txt`, and where its files differ from these tools'. In short:
   pick frames from a recording.
 
 `tools/dump/test/harness-check.sh` checks it in CI ("Checking `gth dump`" below).
+
+[gth-dump]: https://github.com/zoey-youssef/game-transformer-harness/blob/b76a84043ec22ec8ca4ad40bee3135d7127b3618/docs/dump.md
+[gth-genesis]: https://github.com/zoey-youssef/game-transformer-harness/blob/b76a84043ec22ec8ca4ad40bee3135d7127b3618/docs/dump.md#genesis
+[gth-pce]: https://github.com/zoey-youssef/game-transformer-harness/blob/b76a84043ec22ec8ca4ad40bee3135d7127b3618/docs/dump.md#pc-engine
 
 ### Importing a scene
 
@@ -129,7 +133,8 @@ cores it runs, with `test/gth-fetch-cores.py`: `gth cores fetch` loads every cor
 and the harness builds them on `ubuntu-latest`, so a core rebuilt on a newer Ubuntu (fbneo, on
 26.04) doesn't load on 24.04. A commit without the check (from before it) shows its job green
 with a notice that it was skipped. To move CI to a newer
-harness, change `HARNESS_SHA` (and the uv version, if the harness's changed). If the harness
+harness, change `HARNESS_SHA` (and the uv version, if the harness's changed) and the commit in the
+links to the harness's docs, which `harness-check.sh` compares with it. If the harness
 raised `formatVersion`, the check fails until `GTH_FORMAT_VERSION` in `test/check.py` follows:
 first check what changed against everything here that reads a dump.
 
@@ -351,39 +356,28 @@ well-behaved games write, have the right index.
 
 #### PC Engine
 
-| File | Size | Layout |
-| --- | --- | --- |
-| `vram.bin` | 65536 | VRAM, 32768 words in address order, each low byte first |
-| `palette.bin` | 1024 | the VCE's 512 colours, each a word (`0000000gggrrrbbb`); 0-255 background, 256-511 sprites |
-| `sat.bin` | 512 | the VDC's sprite attribute table (64 sprites × 4 words: y, x, pattern, attributes), as last copied from VRAM by the SATB DMA |
-| `palette-writes.bin` | 8 per row | the VCE palette writes during the display (see above) |
-| `registers.bin` | 32 per row | 242 rows, one for each of Mesen's output lines (VDC scanlines 14 to 255) |
-| `screenshot.png` | | width × 242 RGB, row *i* is register row *i* |
+The files are the ones `gth dump` writes, in the same layout, and a palette writes file. The
+harness's [docs/dump.md][gth-pce] defines them: `vram.bin`, `palette.bin`, `sat.bin`, the 16
+fields of a `registers.bin` row and `screenshot.png`. What differs here:
+
+- `palette-writes.bin` has 8 bytes per row: the VCE palette writes during the display (see above).
+- `registers.bin` always has 242 rows, one for each of Mesen's output lines (VDC scanlines 14 to
+  255), and `screenshot.png` is width × 242.
+- Each row holds its own line's values, sampled at the end of the line. Writes the game makes
+  during a line show in the register fields (0-9) of that line's row. They take effect in
+  `SCROLL_X` and `SCROLL_Y` from the line the VDC latches them for, the same way the picture
+  changes: these are the X latched for the line and the background row it drew.
+- Outside the display, `LINE` isn't 0: it is the VDC's counter, which counts on through blanking
+  and starts again from 0 at the first displayed line. `SCROLL_X` and `SCROLL_Y` aren't `BXR` and
+  `BYR` there: they keep the values the VDC latched last. So tell those rows by `FLAGS` bit 3, as
+  in the harness's dumps, never by `LINE`.
+- `MWR_LATCHED` is the MWR the line was drawn with, but Mesen 2.1.1 never latches bit 7 (CG mode),
+  so it is 0 here, which is what Mesen draws with.
 
 The screenshot's width follows the VCE's dot clock: 256 (5.37 MHz), 341 (7.16 MHz) or 512
 (10.74 MHz). This is Mesen's default framing, with its 18-dot borders at 5.37 MHz trimmed from
-each side. Rows outside the displayed area are in the screenshot as the border colour. Check
-`FLAGS` bit 3 to tell them apart.
-
-Each register row is 16 `uint16` fields:
-
-| # | Field | Value |
-| --- | --- | --- |
-| 0 | CR | the control register (R05): bits 0-7 and 11-12 as written, except that EX (bits 4-5) = 3 reads as 2; bits 8-10 are 0 |
-| 1 | RCR | raster compare register (R06) |
-| 2-3 | BXR, BYR | the scroll registers as last written (R07, R08) |
-| 4 | MWR | memory width register (R09) |
-| 5-9 | HSR, HDR, VPR, VDW, VCR | the display registers (R0A-R0E) |
-| 10-11 | SCROLL_X, SCROLL_Y | the scroll the line was drawn with: the X the VDC latched for it, and the background row it drew |
-| 12 | FLAGS | bit 0 background on, bit 1 sprites on, bit 2 burst mode, bit 3 the line is displayed |
-| 13 | LINE | the VDC's line counter for the line (0 = first displayed line, compared with RCR − 64) |
-| 14 | MWR_LATCHED | the MWR the line was drawn with. Mesen 2.1.1 never latches bit 7 (CG mode), so it is 0 here, which is what Mesen draws with |
-| 15 | VCE_CR | VCE control: bits 0-1 dot clock (0 = 5.37, 1 = 7.16, 2 = 10.74 MHz), bit 2 263 lines, bit 7 grayscale |
-
-Each row is sampled at the end of its line. Writes the game makes during a line show in the
-register fields (0-9) of that line's row. They take effect in `SCROLL_X`/`SCROLL_Y` from the
-line the VDC latches them for, the same way the picture changes. On a SuperGrafx, only the first
-VDC is dumped.
+each side. Rows outside the displayed area are in the screenshot as the border colour. On a
+SuperGrafx, only the first VDC is dumped.
 
 In `palette-writes.bin`, every byte written to the VCE's colour data ($0404 low, $0405 high) is a
 row, since each one changes the colour on its own. `dot` counts pixels of the VCE's current dot

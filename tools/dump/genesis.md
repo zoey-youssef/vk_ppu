@@ -2,10 +2,14 @@
 
 **Cartridges are dumped with the game harness's `gth dump`**
 ([game-transformer-harness](https://github.com/zoey-youssef/game-transformer-harness),
-`docs/dump.md`): it replays a recording to a frame on the harness's pinned Genesis Plus GX fork
-(or runs a ROM from power-on) and writes the output files below with the frame's screenshot. See
+[docs/dump.md][gth-dump]): it replays a recording to a frame on the harness's pinned Genesis Plus
+GX fork (or runs a ROM from power-on) and writes the output files below with the frame's
+screenshot. See
 [README.md](README.md) for which tool dumps which system. The tools on this page stay for the
 Sega CD until the harness dumps its word RAM and ASIC state, and for Genesis Plus GX states.
+
+[gth-dump]: https://github.com/zoey-youssef/game-transformer-harness/blob/b76a84043ec22ec8ca4ad40bee3135d7127b3618/docs/dump.md
+[gth-genesis]: https://github.com/zoey-youssef/game-transformer-harness/blob/b76a84043ec22ec8ca4ad40bee3135d7127b3618/docs/dump.md#genesis
 
 `genesis-savestate.rkt` pulls the VDP's memory and registers out of a Genesis Plus GX savestate
 and writes them as the files a Genesis game program loads:
@@ -21,16 +25,10 @@ bit 2).
 
 ## Output files
 
-Every file is in the VDP's own order: byte `n` is the byte at VDP address `n`, and each 16-bit word
-is big-endian (high byte first), as the 68K writes it. A shader reading them as `uint8` arrays
-gets the same bytes on every host.
-
-| File            | Size        | Contents                                                                                       |
-|-----------------|-------------|------------------------------------------------------------------------------------------------|
-| `vram.bin`      | 65536 bytes | VRAM: tiles, the plane A, B and window nametables, the sprite table, the hscroll table          |
-| `cram.bin`      | 128 bytes   | CRAM: 64 colours (4 palettes of 16), each word `0000 BBB0 GGG0 RRR0`                           |
-| `vsram.bin`     | 80 bytes    | VSRAM: 40 vertical scroll words (planes A and B for each of 20 two-cell columns), 11 bits used   |
-| `registers.bin` | 24 bytes    | VDP registers 0 to 23, register `n` at byte `n`                                                |
+The VDP's files are the ones `gth dump` writes, byte for byte in the same layout: `vram.bin`,
+`cram.bin`, `vsram.bin` and `registers.bin`. The harness's [docs/dump.md][gth-genesis] defines
+them: their sizes, the VDP's big-endian order, the colour words and which bits a reader masks.
+A shader reading them as `uint8` arrays gets the same bytes on every host.
 
 For a Mega-CD state (Genesis Plus GX only), also:
 
@@ -56,9 +54,6 @@ A render in progress (GRON set) has drawn only part of the image buffer: the ren
 far it got.
 
 Values are as the emulator stored them; unused bits aren't masked.
-
-The H40 address bits aren't masked either (the window and sprite table bases ignore reg 3 bit 1
-and reg 5 bit 0 in H40), so a consumer computing those addresses must mask them itself.
 
 `.gitignore` ignores `*.bin`, except in `<game>/assets` and `<system>/<scene>/assets`: a dump
 committed anywhere else is silently left out.
