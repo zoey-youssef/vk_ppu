@@ -48,7 +48,7 @@ Listed in `genesis/games.mk`. A scene is one frame of a game, so it doesn't move
 
 - Each scene's frame 1 against the emulator's picture, except for the pixels of sprites, which
   `tests/reference/<scene>.mask.png` marks. `tests/genesis/planes_test.py --write-masks` writes the
-  masks from the dumps' sprite lists. Once sprites are drawn, the masks go.
+  masks from the dumps' sprite lists, and `make test-scripts` checks that they still match. Once sprites are drawn, the masks go.
 - `tests/genesis/planes_test.py` draws the scenes without their sprites, and random memory under
   every supported scroll mode, plane size and window position, and compares each with
   `tools/dump/check-scene.py`'s redraw on the CPU. The expected and received pictures are in

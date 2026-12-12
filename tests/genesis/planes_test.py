@@ -3,6 +3,7 @@
 
     tests/genesis/planes_test.py COMPARE native|web     run from the repository root, by make
     tests/genesis/planes_test.py --write-masks          (re)write the scenes' sprite masks
+    tests/genesis/planes_test.py --check-masks          check them, by make test-scripts (no GPU)
 
 The committed scenes only scroll whole planes, so the cases here are random video memory (from a
 fixed seed) under registers that turn on each scroll mode, plane size and window position, and the
@@ -23,31 +24,19 @@ import random
 import struct
 import subprocess
 import sys
-import zlib
 from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from png import write_png
 
 spec = importlib.util.spec_from_file_location("check_scene", "tools/dump/check-scene.py")
 check_scene = importlib.util.module_from_spec(spec)
-sys.dont_write_bytecode = True
 spec.loader.exec_module(check_scene)
 
 SCENES = sorted(path.parent.name for path in Path("genesis").glob("*/assets"))
 NAMES = ("vram.bin", "cram.bin", "vsram.bin", "registers.bin")
 HSCROLL, SPRITES = 0xC000, 0xFC00  # The random cases' tables
-
-
-def write_png(path, width, height, rows):
-    """Writes rows of RGB bytes."""
-
-    def chunk(kind, data):
-        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
-
-    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
-    packed = zlib.compress(b"".join(b"\0" + row for row in rows), 9)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(
-        b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", packed) + chunk(b"IEND", b"")
-    )
 
 
 class Case:
@@ -80,6 +69,10 @@ class Case:
     def draw(self):
         files = {name: bytes(data) for name, data in self.files.items()}
         return check_scene.genesis(files, self.width, self.height)
+
+
+def mask_path(name):
+    return Path("tests/reference") / f"{name}.mask.png"
 
 
 def scene(name):
@@ -225,34 +218,54 @@ def run(compare, kind):
     return 1 if failed else 0
 
 
+def sprite_mask(case):
+    """Rows of RGB bytes, white where the case has an opaque sprite pixel and black elsewhere."""
+    vram, registers = case.files["vram.bin"], case.files["registers.bin"]
+    h40 = case.width == 320
+    sprites = check_scene.genesis_sprites(check_scene.words(vram, ">"), registers, h40)
+
+    def pixel(entry, x, y):
+        """As check-scene.py's, with any opaque pixel 1."""
+        x, y = x ^ 7 if entry & 0x800 else x, y ^ 7 if entry & 0x1000 else y
+        pair = vram[(entry & 0x7FF) * 32 + y * 4 + (x >> 1)]
+        return 0, 1 if (pair & 15 if x & 1 else pair >> 4) else 0
+
+    rows, overflowed = [], False
+    for y in range(case.height):
+        line, overflowed = check_scene.sprite_line(
+            sprites, pixel, y, case.width, 20 if h40 else 16, overflowed
+        )
+        rows.append(b"".join(b"\xff\xff\xff" if opaque else b"\0\0\0" for _, opaque in line))
+    return rows
+
+
 def write_masks():
     for name in SCENES:
-        case = scene(name)
-        vram, registers = case.files["vram.bin"], case.files["registers.bin"]
-        h40, table = case.width == 320, check_scene.words(vram, ">")
-        sprites = check_scene.genesis_sprites(table, registers, h40)
-
-        def pixel(entry, x, y):
-            """As check-scene.py's, with any opaque pixel 1."""
-            x, y = x ^ 7 if entry & 0x800 else x, y ^ 7 if entry & 0x1000 else y
-            pair = vram[(entry & 0x7FF) * 32 + y * 4 + (x >> 1)]
-            return 0, 1 if (pair & 15 if x & 1 else pair >> 4) else 0
-
-        rows, overflowed = [], False
-        for y in range(case.height):
-            line, overflowed = check_scene.sprite_line(
-                sprites, pixel, y, case.width, 20 if h40 else 16, overflowed
-            )
-            rows.append(b"".join(b"\xff\xff\xff" if opaque else b"\0\0\0" for _, opaque in line))
-        path = Path("tests/reference") / f"{name}.mask.png"
+        case, path = scene(name), mask_path(name)
+        rows = sprite_mask(case)
         write_png(path, case.width, case.height, rows)
         masked = sum(row.count(0xFF) for row in rows) // 3
         print(f"{path}: {masked} of {case.width * case.height} pixels are a sprite's")
 
 
+def check_masks():
+    """Whether every committed mask is exactly its scene's sprite pixels."""
+    status = 0
+    for name in SCENES:
+        case, path = scene(name), mask_path(name)
+        if not path.exists():  # Nothing is left out of this scene's reference check
+            continue
+        same = check_scene.read_png(path.read_bytes()) == (case.width, case.height, sprite_mask(case))
+        print(f"{'PASS' if same else 'FAIL'} {path} is the scene's sprite pixels")
+        status = status if same else 1
+    return status
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["--write-masks"]:
         write_masks()
+    elif sys.argv[1:] == ["--check-masks"]:
+        sys.exit(check_masks())
     elif len(sys.argv) == 3 and sys.argv[2] in ("native", "web"):
         sys.exit(run(sys.argv[1], sys.argv[2]))
     else:
