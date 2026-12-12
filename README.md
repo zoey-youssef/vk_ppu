@@ -56,8 +56,9 @@ commits a working branch has beyond `main`, or those a push to `main` brings (at
 20). Each one is built on Ubuntu 24.04 with clang++, then runs `make test` (natively, on lavapipe,
 Mesa's software Vulkan driver, with validation including synchronization validation) and `make
 test-web` (under Node with Dawn, also on lavapipe), and gets a `test` commit status. The same job
-tests the test scripts and the pre-push hook (`make test-scripts`) and the dump tools: `make test-tools`, and the Mesen dump check (`tools/dump/test/check.sh`, run
-with Mesen 2's Linux release and cc65 from apt; see
+tests the test scripts and the pre-push hook (`make test-scripts`) and the dump tools:
+`make test-tools`, and the Mesen dump check (`tools/dump/test/check.sh`, run with Mesen 2's Linux
+release and cc65 from apt; see
 [tools/dump/README.md](tools/dump/README.md#checking-the-script) to run it locally). Commits from
 before the check existed skip it. The runner's setup and the commit listing are zgal's
 actions (`external/zgal/.github/actions`), taken from the zgal commit the pushed commit pins, so
@@ -97,7 +98,9 @@ It tests the pushed commit, not the pushing worktree's files, in the checkout's 
 `.git/ppu-pre-push`, with the zgal the commit pins (which must be pushed). That worktree is kept
 between pushes so builds are incremental; the first push sets it up, downloading zgal and wasi-sdk.
 Its `build/logs` hold the full output, and `build/screenshots` and `build/screenshots-web` the
-captured frames.
+captured frames. The hook checks nothing out by force: if that worktree has uncommitted changes or
+can't be checked out (e.g. after an interrupted push), it blocks the push and names the directory to
+fix or delete.
 
 It holds the machine-wide GPU lock while it builds and tests (zgal's `tools/gpu-lock.sh`, which
 zgal's own pre-push hook takes too), so pushes from either repository take turns. Running `make test`

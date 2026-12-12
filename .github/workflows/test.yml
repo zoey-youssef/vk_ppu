@@ -1,6 +1,7 @@
 # Builds each commit's games, native and for the web, and runs their screenshot tests: `make test`
 # natively on lavapipe with validation (including synchronization validation), and `make test-web`
-# under Node with Dawn (on lavapipe). It also runs the dump tools' tests: `make test-tools`, and the
+# under Node with Dawn (on lavapipe). It also tests the test scripts and the pre-push hook
+# (`make test-scripts`), and runs the dump tools' tests: `make test-tools`, and the
 # Mesen dump check with Mesen 2's Linux release, and the Genesis Plus GX frame check (a pinned
 # build of the libretro core, run headless). The harness dump check job runs `gth dump` (the game
 # harness, built from source at a pinned commit) on the test ROMs, beside the test job.
