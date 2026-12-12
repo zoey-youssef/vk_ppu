@@ -3,7 +3,7 @@
 # scratch repo whose Makefile stands in for the real targets, with a stub vulkaninfo first on PATH.
 # zgal's scripts are the real ones, from external/zgal (which has their own tests). Run via
 # `make test-scripts`. Prints "PASS <case>" or "FAIL <case>" (with the reason) per case; exits 1 if
-# any case fails. It deletes nothing: its scratch files (about 1 MB) stay in the system's temporary
+# any case fails. It deletes nothing: its scratch files (under 2 MB) stay in the system's temporary
 # directory, for the system to clear.
 #
 # shellcheck disable=SC2319 # result takes the status of the && chain of checks before it
@@ -61,13 +61,14 @@ good=$(git -C "$repo" rev-parse HEAD)
 git -C "$repo" remote add origin "$tmp/remote.git"
 git -C "$repo" config core.hooksPath "$src/tools/git-hooks"
 
-# push <args>: runs git push in the repo, its output in $out, its status in $status and what the
+# push <args>: runs git push in the repo (after a cd, which keeps the path's case as typed, where
+# git -C corrects it), its output in $out, its status in $status and what the
 # stand-in targets saw in $RECORD
 pushes=0
 push() {
     pushes=$((pushes + 1))
     export RECORD=$tmp/record.$pushes
-    out=$(git -C "$repo" push -q origin "$@" 2>&1)
+    out=$(cd "$repo" && git push -q origin "$@" 2>&1)
     status=$?
 }
 # fresh <state>: a new commit on good, on no branch, with that state.txt
@@ -184,6 +185,21 @@ mv "$repo/.git/ppu-pre-push" "$tmp/moved-away-locked"
 push "$(fresh good):refs/heads/gone-locked"
 [ $status -eq 0 ] && [ -n "$(recorded)" ]
 result missing-locked-worktree-is-made-again $?
+
+# The worktree is recognised from the repository's path typed in another case, where the filesystem
+# ignores case (macOS), and from the right one again afterwards
+if [ -d "$tmp/REPO" ]; then
+    repo=$tmp/REPO
+    push "$(fresh good):refs/heads/other-case"
+    other_status=$status
+    other_recorded=$(recorded)
+    repo=$tmp/repo
+    push "$(fresh good):refs/heads/same-case"
+    [ $other_status -eq 0 ] && [ -n "$other_recorded" ] && [ $status -eq 0 ] && [ -n "$(recorded)" ]
+    result path-in-another-case-is-recognised $?
+else
+    echo "SKIP path-in-another-case-is-recognised (the filesystem is case-sensitive)"
+fi
 
 # One that can't be checked out (here locked, as by an interrupted checkout) blocks the push
 lock=$repo/.git/worktrees/$(basename "$(git -C "$repo/.git/ppu-pre-push" rev-parse --git-dir)")/index.lock

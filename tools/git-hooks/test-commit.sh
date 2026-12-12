@@ -27,18 +27,18 @@ unchanged() {
 # usable: whether the existing directory is the pre-push worktree, unchanged. Without its .git file,
 # git would search upwards and use the repository around it, whose files, when that is a submodule
 # (core.worktree), are the user's own: so the directory must be its worktree's top, and that a
-# linked worktree of this repository.
+# linked worktree of this repository. -ef compares the directories, not their names, which can differ
+# in case on macOS.
 usable() {
-    local here top its_common git_dir
-    here=$(cd "$worktree" && pwd -P) &&
-        top=$(git -C "$worktree" rev-parse --show-toplevel) &&
+    local top its_common git_dir
+    top=$(git -C "$worktree" rev-parse --show-toplevel) &&
         its_common=$(cd "$worktree" && cd "$(git rev-parse --git-common-dir)" && pwd -P) &&
         git_dir=$(cd "$worktree" && cd "$(git rev-parse --git-dir)" && pwd -P) || return 1
-    [ "$top" = "$here" ] && [ "$its_common" = "$(cd "$common" && pwd -P)" ] &&
-        [ "$git_dir" != "$its_common" ] || {
+    if ! [ "$top" -ef "$worktree" ] || ! [ "$its_common" -ef "$common" ] ||
+        [ "$git_dir" -ef "$its_common" ]; then
         echo "pre-push: $worktree isn't this checkout's pre-push worktree"
         return 1
-    }
+    fi
     unchanged "$worktree" || return 1
     [ ! -e "$worktree/external/zgal/.git" ] || unchanged "$worktree/external/zgal"
 }
