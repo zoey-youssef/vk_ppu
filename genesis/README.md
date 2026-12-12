@@ -34,8 +34,9 @@ Listed in `genesis/games.mk`. A scene is one frame of a game, so it doesn't move
   a side (up to 8 KB of tile map).
 - Horizontal scroll by screen, by 8-line cell or by line. Vertical scroll by screen or by column of
   16 pixels, including the partial column at the left edge.
-- The window, left or right of a column and above or below a row, and the VDP's bug in plane A's
-  first partial column beside a window on the left.
+- The window, which replaces plane A left or right of a column, on whole lines above or below a row,
+  or both at once, up to the whole screen. Beside a window on the left, the VDP's bug in plane A's
+  first partial column.
 - Sprites: up to 80 in the list in H40 and 64 in H32, of 1 to 4 cells a side, with palettes, flips and
   priority.
 - The limits on a line's sprites: the first 20 in H40, 16 in H32, and their first 320 or 256 pixels.
@@ -48,8 +49,9 @@ Listed in `genesis/games.mk`. A scene is one frame of a game, so it doesn't move
 
 ## Not supported
 
-- Shadow and highlight.
-- Register, scroll or colour changes partway through a frame: the whole frame uses the dump's values.
+- Shadow and highlight (register 12 bit 3), which no scene turns on.
+- Register, scroll or colour changes partway through a frame: the whole frame uses the dump's values,
+  and no scene needs more.
 - The display turned off, the left column blanked, reduced colours (register 0 bit 2 clear),
   interlace, mode 4 (Master System) and 128 KB of VRAM: those register bits are ignored.
 - The invalid plane sizes (64 x 128 cells and larger, or either size field set to 2).
@@ -60,10 +62,10 @@ Listed in `genesis/games.mk`. A scene is one frame of a game, so it doesn't move
 
 - Each scene's frame 1 against the emulator's picture, every pixel.
 - `tests/genesis/planes_test.py` draws the scenes without their sprites, and random memory under
-  each supported scroll mode, plane size and window position, and column scroll beside a window on
-  either side, and compares each with
+  each supported scroll mode and plane size, with the window on each side, on two sides and over the
+  whole screen, and column scroll beside a window on either side, and compares each with
   `tools/dump/check-scene.py`'s redraw on the CPU. `tests/genesis/sprites_test.py` does the same with
-  made-up sprite lists: sizes and flips, priorities, the screen's edges, the limits, masking, and the
-  list's links. Masking on the first line, which that redraw leaves out, is checked against a second
-  redraw without the sprites it hides. The expected and received pictures are in
-  `build/screenshots/genesis_planes` (`build/screenshots-web` for the web).
+  made-up sprite lists: sizes and flips, priorities (against the window too), the screen's edges, the
+  limits, masking, and the list's links. Masking on the first line, which that redraw leaves out, is
+  checked against a second redraw without the sprites it hides. The expected and received pictures
+  are in `build/screenshots/genesis_planes` (`build/screenshots-web` for the web).

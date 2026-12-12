@@ -205,6 +205,20 @@ def cases():
     yield drawn("window below", random_case(15, window_y=0x94, scroll=3))
     yield drawn("window right and below", random_case(16, window_x=0x8C, window_y=0x90))
     yield drawn("window past the right edge, H32", random_case(17, h40=False, window_x=0x1F))
+    # The window is every pixel that is past its column or past its row, whichever sides they're on
+    for seed, name, window_x, window_y in (
+        (20, "left and above", 6, 11),
+        (21, "left and below", 6, 0x91),
+        (22, "right and above", 0x8D, 9),
+    ):
+        case = random_case(seed, window_x=window_x, window_y=window_y)
+        yield drawn(f"window {name}", hscrolls(case, 0x50, 0x123))
+    # From column or row 0 on it's the whole screen, where up to column or row 0 it's nothing
+    yield drawn("window right of column 0", random_case(23, window_x=0x80))
+    yield drawn("window below row 0", random_case(24, window_y=0x80))
+    case = random_case(25, h40=False, window_x=5)
+    yield "window left, partial column, H32", *window_bug(case, 0x5B, 0x123)
+    yield drawn("window below, 240 lines", random_case(26, tall=True, window_y=0x9D))
 
 
 def options(case):

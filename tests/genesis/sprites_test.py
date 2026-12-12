@@ -4,9 +4,10 @@
     tests/genesis/sprites_test.py COMPARE native|web     run from the repository root, by make
 
 The scenes' own sprites are checked against the emulator's pictures. The cases here are made-up
-sprite lists over random planes (planes_test.py's), each for something the scenes leave out or could
-hide. They're drawn by the genesis_planes program, with validation, and must match every pixel of
-tools/dump/check-scene.py's redraw, but for one rule that redraw leaves out, see first_line_masked().
+sprite lists over random planes (planes_test.py's) or, for the window's priorities, flat ones, each
+for something the scenes leave out or could hide. They're drawn by the genesis_planes program, with
+validation, and must match every pixel of tools/dump/check-scene.py's redraw, but for one rule that
+redraw leaves out, see first_line_masked().
 
 Exits 1 if a case fails.
 """
@@ -18,7 +19,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import scene_cases
-from planes_test import SPRITES, options, random_case
+from planes_test import HSCROLL, SPRITES, options, random_case
 
 FLIP_X, FLIP_Y, PRIORITY = 0x800, 0x1000, 0x8000
 
@@ -64,6 +65,29 @@ def sizes(flips):
     ]
 
 
+def window_priorities():
+    """Sprites over a window on the left half and plane A on the right half, all over plane B. Each
+    layer is one colour. Across each half, 8 cells have every mix of plane B's priority, the window's
+    or plane A's, and whether that one is opaque; the two rows of sprites have each priority."""
+    case = random_case(45, window_x=10)
+    blank, colour_a, colour_window, colour_b, colour_sprite = range(0x300, 0x305)  # Tiles
+    words = [("vsram.bin", 0, 0), ("vsram.bin", 1, 0), ("vram.bin", HSCROLL // 2, 0)]
+    words += [("vram.bin", HSCROLL // 2 + 1, 0)]
+    for n in range(8):  # A sprite's 4 cells are 4 tiles from colour_sprite on
+        words += [("vram.bin", (blank + n) * 16 + i, 0x1111 * min(n, 4)) for i in range(16)]
+    words += [("cram.bin", n, colour) for n, colour in ((1, 0x00E), (2, 0x0E0), (3, 0xE00), (4, 0xEEE))]
+    for cell in range(64 * 32):
+        b, front, opaque = cell & 1, cell >> 1 & 1, cell >> 2 & 1
+        for table, tile in ((0x0000, colour_a), (0xB000, colour_window)):
+            words.append(("vram.bin", table // 2 + cell, front << 15 | (tile if opaque else blank)))
+        words.append(("vram.bin", 0x4000 // 2 + cell, b << 15 | colour_b))
+    rows = ((40, 0), (56, PRIORITY))
+    return with_sprites(
+        case.changed(words=words),
+        [sprite(x, y, 4, 1, priority | colour_sprite) for y, priority in rows for x in (0, 32, 192, 224)],
+    )
+
+
 def first_line_masked(case, masked):
     """A case whose last line overflows and whose first line starts with a sprite at x 0, and the
     picture: the sprite masks, as the frame before ended with the same last line. `masked` is the case
@@ -87,6 +111,7 @@ def cases():
         stacked.append(sprite(x, y, source.randrange(1, 3), source.randrange(1, 5), entry))
     yield drawn("sprite priorities", with_sprites(random_case(31), stacked))
     yield drawn("sprites over the window", with_sprites(random_case(32, window_x=0x8A), stacked))
+    yield drawn("window priorities", window_priorities())
 
     # Partly and wholly past each edge of the screen
     edges = [
