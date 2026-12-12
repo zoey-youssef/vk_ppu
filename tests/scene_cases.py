@@ -1,6 +1,6 @@
 """What the systems' renderer tests share (tests/genesis/planes_test.py, ...): drawing made-up
-video memory with a system's test program and comparing it with a redraw on the CPU, and the scenes'
-sprite masks. Runs from the repository root.
+video memory with a system's test program and comparing it with a redraw on the CPU. Runs from the
+repository root.
 
 A case is an object with `files` ({name: bytes}, the dump), `width` and `height`.
 """
@@ -47,40 +47,9 @@ def run(title, program_name, cases, options, compare, kind):
     return 1 if failed else 0
 
 
-def mask_path(name):
-    return Path("tests/reference") / f"{name}.mask.png"
-
-
-def write_masks(masks):
-    """Writes each scene's mask, given as {scene: (width, height, rows of RGB bytes)}."""
-    for name, (width, height, rows) in masks.items():
-        path = mask_path(name)
-        write_png(path, width, height, rows)
-        masked = sum(row.count(0xFF) for row in rows) // 3
-        print(f"{path}: {masked} of {width * height} pixels are a sprite's")
-
-
-def check_masks(masks):
-    """Whether every committed mask is exactly its scene's sprite pixels, as an exit status."""
-    status = 0
-    for name, mask in masks.items():
-        path = mask_path(name)
-        if not path.exists():  # Nothing is left out of this scene's reference check
-            continue
-        same = check_scene.read_png(path.read_bytes()) == mask
-        print(f"{'PASS' if same else 'FAIL'} {path} is the scene's sprite pixels")
-        status = status if same else 1
-    return status
-
-
-def main(usage, title, program_name, cases, masks, options):
-    """The command line every renderer test has (see `usage`, its docstring). masks() gives the
-    scenes' masks, as write_masks() takes them; None for a system whose sprites are drawn."""
-    if masks and sys.argv[1:] == ["--write-masks"]:
-        write_masks(masks())
-    elif masks and sys.argv[1:] == ["--check-masks"]:
-        sys.exit(check_masks(masks()))
-    elif len(sys.argv) == 3 and sys.argv[2] in ("native", "web"):
+def main(usage, title, program_name, cases, options):
+    """The command line every renderer test has (see `usage`, its docstring)."""
+    if len(sys.argv) == 3 and sys.argv[2] in ("native", "web"):
         sys.exit(run(title, program_name, cases, options, sys.argv[1], sys.argv[2]))
     else:
         sys.exit(usage)

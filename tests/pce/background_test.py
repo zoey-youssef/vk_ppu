@@ -179,4 +179,4 @@ def options(case):
 
 
 if __name__ == "__main__":
-    scene_cases.main(__doc__, "PC Engine background", "pce_background", cases, None, options)
+    scene_cases.main(__doc__, "PC Engine background", "pce_background", cases, options)

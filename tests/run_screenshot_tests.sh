@@ -3,8 +3,7 @@
 # screenshots in tests/approved/<game>/. A game with an emulator's reference,
 # tests/reference/<game>.png, also has its frame 1 compared with it, at the tolerance in
 # tests/reference/<game>.tolerance (an integer from 0 to 255, the largest channel difference
-# allowed; 0, pixel-exact, without the file), except for the pixels that are white in
-# tests/reference/<game>.mask.png, if it exists. Run from the repository root via `make test` (native,
+# allowed; 0, pixel-exact, without the file). Run from the repository root via `make test` (native,
 # the programs in build/<game>) or `make test-web` (web, the programs in build/web/<game>, under
 # Node). Ends with a summary line per game: its approved frames that match, then what failed, e.g.
 #     smb3: 8/8 frames ok
@@ -62,10 +61,8 @@ for game in "$@"; do
             # the approved comparison's and make approve-screenshots doesn't pick it up
             mkdir -p "$received/reference"
             cp "$received/1.png" "$received/reference/1.png"
-            mask="tests/reference/$game.mask.png"
-            [ -e "$mask" ] || mask=""
-            if "$compare" "$reference" "$received/reference/1.png" "$tolerance" ${mask:+"$mask"}; then
-                echo "ok   $game frame 1 against $reference (tolerance $tolerance${mask:+, masked by $mask})"
+            if "$compare" "$reference" "$received/reference/1.png" "$tolerance"; then
+                echo "ok   $game frame 1 against $reference (tolerance $tolerance)"
             else
                 fail " frame 1 against $reference (tolerance $tolerance)" "frame 1 against the reference"
             fi

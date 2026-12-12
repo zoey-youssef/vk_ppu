@@ -208,4 +208,4 @@ def cases():
 
 
 if __name__ == "__main__":
-    scene_cases.main(__doc__, "genesis sprites", "genesis_planes", cases, None, options)
+    scene_cases.main(__doc__, "genesis sprites", "genesis_planes", cases, options)
