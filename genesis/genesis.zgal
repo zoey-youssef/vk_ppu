@@ -6,7 +6,7 @@
 ;; Each invocation draws one pixel on its own, without shared memory: it looks up each layer's tile
 ;; map entry and tile, then keeps the front-most opaque pixel.
 
-;; What every system's PPU shares: Show
+;; What every system's PPU shares: Show and rgb565Color
 (import "../common/ppu.zgal")
 
 ;; The VDP's memories and registers, byte n being the byte at VDP address n. Their 16-bit words are
@@ -26,21 +26,13 @@
 ;; screen, the first 8 lines' repeated (an invalid mode), one per cell of 8 lines, one per line
 (define scrollLineMasks (array uint 0 7 #xF8 #xFF))
 
-;; A CRAM colour as Genesis Plus GX shows it: each 3-bit channel is doubled to 4 bits, widened to
-;; RGB565, then to 8 bits. The result is sRGB, which is what a picture holds, so it's stored as it is
-;; (pictureColor is for linear colours).
+;; A CRAM colour as Genesis Plus GX shows it: each 3-bit channel is doubled to 4 bits, then widened to
+;; RGB565
 (define (cramColor [word : uint]) : vec4
   (let* ([r (bitand word 14)]
          [g (bitand (shr word 4) 14)]
-         [b (bitand (shr word 8) 14)]
-         [r5 (bitor (shl r 1) (shr r 3))]
-         [g6 (bitor (shl g 2) (shr g 2))]
-         [b5 (bitor (shl b 1) (shr b 3))])
-    (vec4 (/ (vec3 (float (bitor (shl r5 3) (shr r5 2)))
-                   (float (bitor (shl g6 2) (shr g6 4)))
-                   (float (bitor (shl b5 3) (shr b5 2))))
-             255.0)
-          1.0)))
+         [b (bitand (shr word 8) 14)])
+    (rgb565Color (bitor (shl r 1) (shr r 3)) (bitor (shl g 2) (shr g 2)) (bitor (shl b 1) (shr b 3)))))
 
 ;; Draws the picture. A layer's pixel is its CRAM index in bits 0 to 5 and its priority in bit 6, or
 ;; 0 where it's transparent.

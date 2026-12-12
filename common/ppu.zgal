@@ -11,6 +11,16 @@
 (define (pictureColor [color : vec3]) : vec4
   (vec4 (srgbEncode color) 1.0))
 
+;; A picture pixel's value for an RGB565 colour (5, 6 and 5 bits), as emulators output it: each
+;; channel is widened to 8 bits by repeating its high bits. The colour is already sRGB, which is what a
+;; picture holds, so it's stored as it is (pictureColor is for linear colours).
+(define (rgb565Color [r5 : uint] [g6 : uint] [b5 : uint]) : vec4
+  (vec4 (/ (vec3 (float (bitor (shl r5 3) (shr r5 2)))
+                 (float (bitor (shl g6 2) (shr g6 4)))
+                 (float (bitor (shl b5 3) (shr b5 2))))
+           255.0)
+        1.0))
+
 ;; Shows a PPU's picture on the screen, as one triangle covering it. The picture holds sRGB values
 ;; and the surface encodes sRGB, so they're decoded first.
 (graphics-material Show

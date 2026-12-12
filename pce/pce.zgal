@@ -7,7 +7,7 @@
 ;; Each invocation draws one pixel on its own, without shared memory, from the registers its line was
 ;; drawn with.
 
-;; What every system's PPU shares: Show
+;; What every system's PPU shares: Show and rgb565Color
 (import "../common/ppu.zgal")
 
 ;; 32K words, which hold the block attribute table (BAT, the background's tile map, at address 0)
@@ -60,21 +60,12 @@
 ;; The colour around the display: the first sprite palette's colour 0
 (define borderColor 256)
 
-;; A palette colour as Beetle PCE Fast shows it: each 3-bit channel is widened to RGB565, then to 8
-;; bits. The result is sRGB, which is what a picture holds, so it's stored as it is (pictureColor is
-;; for linear colours).
+;; A palette colour as Beetle PCE Fast shows it: each 3-bit channel is widened to RGB565
 (define (vceColor [word : uint]) : vec4
   (let* ([g (bitand (shr word 6) 7)]
          [r (bitand (shr word 3) 7)]
-         [b (bitand word 7)]
-         [r5 (bitor (shl r 2) (shr r 1))]
-         [g6 (bitor (shl g 3) g)]
-         [b5 (bitor (shl b 2) (shr b 1))])
-    (vec4 (/ (vec3 (float (bitor (shl r5 3) (shr r5 2)))
-                   (float (bitor (shl g6 2) (shr g6 4)))
-                   (float (bitor (shl b5 3) (shr b5 2))))
-             255.0)
-          1.0)))
+         [b (bitand word 7)])
+    (rgb565Color (bitor (shl r 2) (shr r 1)) (bitor (shl g 3) g) (bitor (shl b 2) (shr b 1)))))
 
 ;; Draws the picture
 (compute-material Vdc
