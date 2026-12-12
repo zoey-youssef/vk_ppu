@@ -11,7 +11,7 @@ supports. They import what they share from `common/ppu.zgal`: showing the pictur
 (`Show`), storing a colour into the picture (`pictureColor`) and the game frame's length.
 
 - [NES](nes/README.md): `smb3`, `batman`
-- [Genesis](genesis/README.md)
+- [Genesis](genesis/README.md): `truxton_fortress`, `truxton_base`, `truxton_lightning`
 
 # Building and running
 

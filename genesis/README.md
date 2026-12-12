@@ -13,6 +13,15 @@ backdrop colour.
 
 The reference for how the hardware behaves is Genesis Plus GX, whose pictures the scenes must match.
 
+## Scenes
+
+Listed in `genesis/games.mk`. A scene is one frame of a game, so it doesn't move. Its program,
+`genesis/<scene>/<scene>.zgal`, runs `GenesisGraph` at its picture's size, on the dumps in
+`genesis/<scene>/assets`.
+
+- `truxton_fortress`, `truxton_base`, `truxton_lightning`: Truxton. The level is planes A and B
+  scrolled as a whole, and the status column on the right is the window.
+
 ## Supported
 
 - Planes A and B: 4-bit tiles with palettes, flips and priority, and planes of 32, 64 or 128 cells
@@ -35,8 +44,11 @@ The reference for how the hardware behaves is Genesis Plus GX, whose pictures th
 
 ## Tests
 
-`make test` and `make test-web` check the planes exactly:
+`make test` and `make test-web` check the planes in two ways, both exact:
 
+- Each scene's frame 1 against the emulator's picture, except for the pixels of sprites, which
+  `tests/reference/<scene>.mask.png` marks. `tests/genesis/planes_test.py --write-masks` writes the
+  masks from the dumps' sprite lists. Once sprites are drawn, the masks go.
 - `tests/genesis/planes_test.py` draws the scenes without their sprites, and random memory under
   every supported scroll mode, plane size and window position, and compares each with
   `tools/dump/check-scene.py`'s redraw on the CPU. The expected and received pictures are in
