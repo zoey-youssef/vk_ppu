@@ -11,7 +11,7 @@ scenes themselves with their sprites removed. Each is drawn by the genesis_plane
 validation, and must match every pixel of tools/dump/check-scene.py's redraw, which is written
 apart from the shader and matches the emulator on the scenes. That redraw leaves out three details
 of the hardware (as Genesis Plus GX draws it); their cases build the expected picture from several
-redraws, see partial_column(), window_bug() and first_lines_scroll().
+redraws, see partial_column(), window_bug(), column_scroll_and_window() and first_lines_scroll().
 
 The masks (tests/reference/<scene>.mask.png) are white where the scene has an opaque sprite pixel:
 the pixels the reference check skips while the renderer draws no sprites.
@@ -151,6 +151,33 @@ def window_bug(case, scroll_a, scroll_b):
     return moved, rows
 
 
+def column_scroll_and_window(case, scroll_a, fine):
+    """Two-column vertical scroll and a window left or right of plane A, which is moved right by `fine`
+    pixels beyond a multiple of 16, and the picture. Plane B is made transparent, so that what moves
+    (plane A) and what doesn't (the window) can come from different redraws."""
+    blank, at = 0x61F, 0x4000 // 2  # A tile in the scroll table's unused part, and plane B's map
+    words = [("vram.bin", blank * 16 + i, 0) for i in range(16)]
+    case = case.changed(words=words + [("vram.bin", at + i, blank) for i in range(0x1000)])
+    window = case.files["registers.bin"][17]
+    edge = (window & 31) * 16
+    # Plane A without the window, and the window, which no scroll moves
+    moved, plane = partial_column(case.changed({17: 0}), scroll_a, 0, fine)
+    expected = moved.changed({17: window})
+    windowed = expected.draw()
+    if window & 0x80:
+        rows = [row[: edge * 3] + other[edge * 3 :] for row, other in zip(plane, windowed)]
+        return expected, rows
+    # Beside a window on the left, the partial column has the window bug and the edge's scroll
+    scroll = case.word("vsram.bin", 38) & case.word("vsram.bin", 39) if case.width == 320 else 0
+    partial = hscrolls(case, scroll_a + fine - 16, 0).changed({11: 0, 17: 0}, [("vsram.bin", 0, scroll)])
+    right = edge + fine
+    rows = [
+        other[: edge * 3] + bug[edge * 3 : right * 3] + row[right * 3 :]
+        for other, bug, row in zip(windowed, partial.draw(), plane)
+    ]
+    return expected, rows
+
+
 def first_lines_scroll(case):
     """The invalid horizontal scroll mode 1, and the picture: lines repeat the first 8's scrolls."""
     at = HSCROLL // 2
@@ -184,6 +211,10 @@ def cases():
     yield drawn("window right", random_case(11, window_x=0x8F))
     yield drawn("window left", hscrolls(random_case(12, window_x=5), 0x50, 0x123))
     yield "window left, partial column", *window_bug(random_case(13, window_x=5), 0x5B, 0x123)
+    case = random_case(18, scroll=4, window_x=5)
+    yield "column scroll, window left", *column_scroll_and_window(case, 0x50, 11)
+    case = random_case(19, scroll=4, window_x=0x8C)
+    yield "column scroll, window right", *column_scroll_and_window(case, 0x50, 11)
     yield drawn("window above", random_case(14, window_y=6, scroll=3))
     yield drawn("window below", random_case(15, window_y=0x94, scroll=3))
     yield drawn("window right and below", random_case(16, window_x=0x8C, window_y=0x90))

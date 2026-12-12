@@ -50,6 +50,7 @@ Listed in `genesis/games.mk`. A scene is one frame of a game, so it doesn't move
   `tests/reference/<scene>.mask.png` marks. `tests/genesis/planes_test.py --write-masks` writes the
   masks from the dumps' sprite lists, and `make test-scripts` checks that they still match. Once sprites are drawn, the masks go.
 - `tests/genesis/planes_test.py` draws the scenes without their sprites, and random memory under
-  every supported scroll mode, plane size and window position, and compares each with
+  each supported scroll mode, plane size and window position, and column scroll beside a window on
+  either side, and compares each with
   `tools/dump/check-scene.py`'s redraw on the CPU. The expected and received pictures are in
   `build/screenshots/genesis_planes` (`build/screenshots-web` for the web).
