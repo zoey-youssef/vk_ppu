@@ -8,8 +8,8 @@
 #                              <game>.zgal.html, or run it headless under Node
 #   make test-web            - capture each game's frames on the web, under Node, and compare them
 #                              with tests/approved
-#   make test-scripts        - test the screenshot comparer, the test scripts, the reference masks and
-#                              the pre-push hook (no GPU; separate from make test)
+#   make test-scripts        - test the screenshot comparer, the test scripts and the pre-push hook
+#                              (no GPU; separate from make test)
 #   make test-tools          - test the dump tools (tools/dump, Racket and Python; not part of
 #                              make test)
 
@@ -106,11 +106,9 @@ test-tools:
 	python3 tools/dump/test/check-scene-test.py
 	python3 tools/dump/test/import-scene-test.py
 
-# The screenshot comparer's, the test scripts' and the pre-push hook's own tests, with stand-in
-# games, and a check that the reference masks cover only sprites
+# The screenshot comparer's, the test scripts' and the pre-push hook's own tests, with stand-in games
 test-scripts: $(OUT)/compare_screenshots
 	tests/compare_screenshots_test.py $(OUT)/compare_screenshots
-	tests/pce/background_test.py --check-masks
 	tests/run_screenshot_tests_test.sh
 	tests/pre_push_hook_test.sh
 

@@ -1,8 +1,7 @@
 # ppu
 
 Retro picture processing units as Vulkan compute pipelines, written in ZGAL (zgal, the
-`external/zgal` submodule). The NES, the Genesis, and the PC Engine without sprites so far; SNES
-support is still planned.
+`external/zgal` submodule). The NES, the Genesis and the PC Engine; SNES support is still planned.
 
 ## Build and test
 
@@ -12,7 +11,7 @@ support is still planned.
     make test             # native screenshot tests, with validation (incl. sync)
     make test-web         # the web builds' screenshot tests, under Node
     make test-tools       # dump tool tests (Racket, Python 3)
-    make test-scripts     # tests of the comparer, test scripts, masks and pre-push hook (no GPU)
+    make test-scripts     # tests of the comparer, test scripts and pre-push hook (no GPU)
 
 CI (`.github/workflows/ci.yml`, `test.yml`) runs these on every pushed commit, plus the dump
 checks in `tools/dump` (see its README). CI has no GPU: the [pre-push hook](README.md#pre-push-hook)

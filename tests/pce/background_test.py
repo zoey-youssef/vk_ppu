@@ -2,8 +2,6 @@
 """Tests the PC Engine background (pce/pce.zgal) against a redraw on the CPU.
 
     tests/pce/background_test.py COMPARE native|web     run from the repository root, by make
-    tests/pce/background_test.py --write-masks          (re)write the scenes' sprite masks
-    tests/pce/background_test.py --check-masks          check them, by make test-scripts (no GPU)
 
 The committed scenes have one scroll, one tile map size and one display width, so the cases here are
 random video memory (from a fixed seed) under every tile map size, with registers that change from
@@ -13,9 +11,6 @@ redraw, which is written apart from the shader and matches the emulator on the s
 refuses some registers, and differs from the emulator on tiles past the end of VRAM; those cases
 build the expected picture from redraws of registers and memory it does draw, following Beetle PCE
 Fast's source: see display_width(), layers_off(), burst_mode() and tiles_past_vram().
-
-The masks (tests/reference/<scene>.mask.png) are white where the scene has an opaque sprite pixel:
-the pixels the reference check skips while the renderer draws no sprites.
 
 Exits 1 if a case fails.
 """
@@ -33,7 +28,7 @@ from scene_cases import check_scene
 SCENES = sorted(path.parent.name for path in Path("pce").glob("*/assets"))
 NAMES = ("vram.bin", "palette.bin", "sat.bin", "registers.bin")
 HEIGHT = 242
-# registers.bin's fields that the cases set (tools/dump/README.md, "PC Engine")
+# registers.bin's fields that the cases set (the game harness's docs/dump.md)
 HDR, SCROLL_X, SCROLL_Y, FLAGS, LINE, MWR, VCE_CR = 6, 10, 11, 12, 13, 14, 15
 BACKGROUND, SPRITES, BURST, DISPLAYED = 1, 2, 4, 8
 BLANK_TILE = 0x7FF  # A tile of zeros in the random cases, the last in VRAM
@@ -179,29 +174,9 @@ def cases():
     yield "512 pixels", *display_width(random_case(16, width=512), 64, dot_clock=2)
 
 
-def sprite_mask(case):
-    """Rows of RGB bytes, white where the case has an opaque sprite pixel and black elsewhere."""
-    sat = case.words["sat.bin"]
-    sprites = [sat[i : i + 4] for i in range(0, 256, 4)]
-    rows = []
-    for row in range(HEIGHT):
-        line = [(0, 0)] * case.width
-        if case.field("FLAGS", row) & (DISPLAYED | SPRITES) == DISPLAYED | SPRITES:
-            line = check_scene.pce_sprite_line(
-                case.words["vram.bin"], sprites, case.field("LINE", row), case.width
-            )
-        rows.append(b"".join(b"\xff\xff\xff" if opaque else b"\0\0\0" for _, opaque in line))
-    return rows
-
-
-def masks():
-    scenes = {name: scene(name) for name in SCENES}
-    return {name: (case.width, HEIGHT, sprite_mask(case)) for name, case in scenes.items()}
-
-
 def options(case):
     return ["--width", str(case.width)]
 
 
 if __name__ == "__main__":
-    scene_cases.main(__doc__, "PC Engine background", "pce_background", cases, masks, options)
+    scene_cases.main(__doc__, "PC Engine background", "pce_background", cases, None, options)

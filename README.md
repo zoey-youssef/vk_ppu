@@ -1,6 +1,6 @@
 # Vulkan PPU
 
-Implementation of retro picture processing units (the NES, the Genesis, and the PC Engine without sprites so far) implemented as Vulkan compute pipelines.
+Implementation of retro picture processing units (the NES, the Genesis, and the PC Engine) implemented as Vulkan compute pipelines.
 
 Everything is written in ZGAL, the shader and render graph language of [zgal](https://github.com/zoey-youssef/zgal), my Vulkan library (a submodule in `external/zgal`): each system's PPU and each game's program (`<game>/<game>.zgal`, or `<system>/<scene>/<scene>.zgal`), whose C++ and shaders the build generates. There's no C++ of its own.
 
@@ -29,7 +29,7 @@ Genesis and PC Engine scenes, one frame each from the game harness, go in `<syst
                                # and compares them with tests/approved
     make approve-screenshots   # accepts the last run's frames
     make test-tools            # tests the dump tools (tools/dump, Racket and Python 3)
-    make test-scripts          # tests the comparer, test scripts, masks and pre-push hook (no GPU)
+    make test-scripts          # tests the comparer, test scripts and pre-push hook (no GPU)
 
 `make test` and `make test-web` end with a line per game, such as `smb3: 8/8 frames ok`, which names
 any frames that failed. Before those, the Genesis planes and sprites tests and the PC Engine background
@@ -61,7 +61,7 @@ commits a working branch has beyond `main`, or those a push to `main` brings (at
 20). Each one is built on Ubuntu 24.04 with clang++, then runs `make test` (natively, on lavapipe,
 Mesa's software Vulkan driver, with validation including synchronization validation) and `make
 test-web` (under Node with Dawn, also on lavapipe), and gets a `test` commit status. The same job
-tests the screenshot comparer, the test scripts, the reference masks and the pre-push hook
+tests the screenshot comparer, the test scripts and the pre-push hook
 (`make test-scripts`) and the dump tools:
 `make test-tools`, and the Mesen dump check (`tools/dump/test/check.sh`, run with Mesen 2's Linux
 release and cc65 from apt; see
