@@ -7,12 +7,13 @@ Dumps hold the memory as it was at the frame's end. If the game changed video me
 registers while the picture was drawn, the dump can't reproduce the picture, and no renderer could
 match it as a scene. This redraws the frame from the dump and compares every pixel.
 
-It draws what plain frames use. Genesis: planes A and B with every scroll mode, the window, and
-sprites with their per-line limits, but not shadow/highlight or interlace. PC Engine: the
-background and sprites with the 16-per-line limit. A frame that needs anything else is reported as
-different, never as matching.
+It draws what plain frames use. Genesis: planes A and B, scrolled as a whole, per line or per
+cell, the window, and sprites with their per-line limits and masking. PC Engine: the background
+and sprites with the 16-per-line limit. A dump whose registers turn on something else is refused
+by name, whatever its picture looks like: GENESIS_UNDRAWN and PCE_UNDRAWN list what is refused.
 
-Exit status: 0 every pixel matches, 1 some differ, 2 the dump can't be read.
+Exit status: 0 every pixel matches, 1 some differ, 2 the dump can't be checked (refused as above,
+or unreadable).
 See tools/dump/README.md, "Importing a scene".
 """
 
@@ -51,6 +52,13 @@ def rgb(red5, green6, blue5):
     return bytes((red5 << 3 | red5 >> 2, green6 << 2 | green6 >> 4, blue5 << 3 | blue5 >> 2))
 
 
+def refuse_undrawn(features, registers):
+    """ValueError naming the first of `features` (name, test) that `registers` turn on."""
+    for name, is_on in features:
+        if is_on(registers):
+            raise ValueError(f"its registers have {name}, which this check doesn't draw")
+
+
 # ---- Genesis: rows of CRAM indices, and each index's colour ----
 
 
@@ -60,14 +68,32 @@ def genesis_colour(word):
     return rgb(r << 1 | r >> 3, g << 2 | g >> 2, b << 1 | b >> 3)
 
 
+# Register settings that change the picture and that genesis() doesn't draw. Registers are the
+# frame's end values, so one can be on although the picture was drawn without it: a renderer, which
+# has only the registers, couldn't match that picture either.
+GENESIS_UNDRAWN = (
+    ("the display off", lambda reg: not reg[1] & 0x40 or reg[0] & 0x01),
+    ("mode 4", lambda reg: not reg[1] & 0x04),
+    ("128 KB video memory", lambda reg: reg[1] & 0x80),
+    ("the left column blanked", lambda reg: reg[0] & 0x20),
+    ("reduced colours", lambda reg: not reg[0] & 0x04),
+    ("shadow/highlight", lambda reg: reg[12] & 0x08),
+    ("interlace", lambda reg: reg[12] & 0x06),
+    ("only one of the two H40 bits", lambda reg: reg[12] & 0x81 in (0x01, 0x80)),
+    ("the invalid horizontal scroll mode 1", lambda reg: reg[11] & 3 == 1),
+    ("an invalid plane size", lambda reg: reg[16] & 0x33 not in (0, 0x01, 0x03, 0x10, 0x11, 0x30)),
+)
+
+
 def genesis(files, width, height):
     vram, reg = files["vram.bin"], files["registers.bin"]
+    refuse_undrawn(GENESIS_UNDRAWN, reg)
     table, vsram = words(vram, ">"), words(files["vsram.bin"], ">")
     h40 = bool(reg[12] & 0x81)
     if (width, height) != (320 if h40 else 256, 240 if reg[1] & 8 else 224):
         raise ValueError(f"the registers don't give a {width} x {height} picture")
     colours = [genesis_colour(word) for word in words(files["cram.bin"], ">")]
-    sizes = (32, 64, 32, 128)
+    sizes = {0: 32, 1: 64, 3: 128}
     columns, rows = sizes[reg[16] & 3], sizes[reg[16] >> 4 & 3]
     window_x, window_y = (reg[17] & 31) * 16, (reg[18] & 31) * 8
     window_base = (reg[3] & (0x3C if h40 else 0x3E)) << 10
@@ -89,9 +115,9 @@ def genesis(files, width, height):
         entry = table[(base // 2 + (y >> 3) * columns + (x >> 3)) % 0x8000]
         return pixel(entry, x & 7, y & 7)
 
-    picture = []
+    picture, overflowed = [], False
     for y in range(height):
-        line = sprite_line(sprites, pixel, y, width, 20 if h40 else 16)
+        line, overflowed = sprite_line(sprites, pixel, y, width, 20 if h40 else 16, overflowed)
         out = bytearray()
         window_row = y >= window_y if reg[18] & 0x80 else y < window_y
         for x in range(width):
@@ -126,28 +152,36 @@ def genesis_sprites(table, reg, h40):
     return sprites
 
 
-def sprite_line(sprites, pixel, y, width, limit):
-    """Line y's sprite pixels, (priority, CRAM index) each: the first sprite in the list wins."""
+def sprite_line(sprites, pixel, y, width, limit, overflowed):
+    """Line y's sprite pixels, (priority, CRAM index) each, where the first sprite in the list
+    wins, and whether the line overflowed (used up its sprite pixels); `overflowed` is line y - 1's.
+
+    A sprite at x 0 (off screen) hides the ones after it, if one with another x came before it on
+    the line or the previous line overflowed. Hidden sprites still use up the line's pixels."""
     line, count, drawn = [(0, 0)] * width, 0, 0
+    can_mask, masked = overflowed, False
     for left, top, columns, rows, entry in sprites:
         if not top <= y < top + rows * 8:
             continue
         count += 1
-        # A sprite at x 0 (off screen) hides the ones after it, unless it is the line's first
-        if count > limit or (left == -128 and count > 1):
+        if count > limit:
             break
+        if left != -128:
+            can_mask = True
+        elif can_mask:
+            masked = True
         row = y - top
         if entry & 0x1000:
             row = rows * 8 - 1 - row
-        for i in range(columns * 8):
-            if drawn == width:
-                return line
-            drawn += 1
-            if 0 <= left + i < width and not line[left + i][1]:
+        for i in range(min(columns * 8, width - drawn)):
+            if not masked and 0 <= left + i < width and not line[left + i][1]:
                 column = columns * 8 - 1 - i if entry & 0x800 else i
                 tile = (entry + (column >> 3) * rows + (row >> 3)) & 0x7FF
                 line[left + i] = pixel(entry & 0xE000 | tile, column & 7, row & 7)
-    return line
+        drawn += columns * 8
+        if drawn >= width:
+            return line, True
+    return line, False
 
 
 # ---- PC Engine ----
@@ -157,6 +191,17 @@ def pce_colour(word):
     """The VCE's 0000000gggrrrbbb as Beetle PCE Fast shows it."""
     g, r, b = word >> 6 & 7, word >> 3 & 7, word & 7
     return rgb(r << 2 | r >> 1, g << 3 | g, b << 2 | b >> 1)
+
+
+# As GENESIS_UNDRAWN, tested on a row of registers.bin (fields: README.md, "PC Engine")
+PCE_UNDRAWN = (
+    ("the display off", lambda row: not row[12] & 3),
+    ("grayscale", lambda row: row[15] & 0x80),
+    ("a dot clock other than 5.37 MHz", lambda row: row[15] & 3),
+    ("four-colour background tiles", lambda row: row[14] & 0x03 == 0x03),
+    ("four-colour sprites", lambda row: row[14] & 0x0C == 0x04),
+    ("a display width other than 256", lambda row: row[6] & 0x7F != 31),
+)
 
 
 def pc_engine(files, width, height):
@@ -169,6 +214,7 @@ def pc_engine(files, width, height):
     picture = []
     for at in range(0, len(registers), 16):
         row = registers[at : at + 16]
+        refuse_undrawn(PCE_UNDRAWN, row)
         scroll_x, scroll_y, flags, line, memory_width = row[10:15]
         if not flags & 8:  # outside the display: the border colour
             picture.append(colours[256] * width)
@@ -190,6 +236,8 @@ def pc_engine(files, width, height):
             in_front, pattern = sprite[x]
             if pattern and (in_front or not index):
                 index = pattern
+            elif not flags & 1:  # with the background off, the border colour shows
+                index = 256
             out += colours[index]
         picture.append(bytes(out))
     return picture
@@ -264,7 +312,7 @@ def main():
     print(f"{dump}: {len(different)} different pixels")
     if different:
         xs, ys = zip(*different)
-        print(f"  in x {min(xs)} to {max(xs)}, y {min(ys)} to {max(ys)}: pick another frame")
+        print(f"  in x {min(xs)} to {max(xs)}, y {min(ys)} to {max(ys)}: the memory isn't what was drawn")
     return 1 if different else 0
 
 

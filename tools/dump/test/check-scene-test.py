@@ -73,7 +73,7 @@ class Genesis(Frame):
         self.vsram = [0] * 40
         self.reg = [0] * 24
         self.reg[1:6] = [0x44, 0x30, 0x2C, 0x07, 0x54]
-        self.reg[12], self.reg[13] = 0x81, 0x2B
+        self.reg[0], self.reg[12], self.reg[13] = 0x04, 0x81, 0x2B
 
     def write(self, rectangles):
         for name, data in (("vram", self.vram), ("cram", self.cram), ("vsram", self.vsram)):
@@ -181,11 +181,40 @@ class Genesis(Frame):
         # A line also stops after 320 sprite pixels, even off screen: ten 32-wide sprites
         self.sprites(*[(-20, 20, 0b1100, 5)] * 10, (30, 20, 0, 1))
         self.assertEqual(self.differences(), [])
-        # A sprite at x 0 hides the later ones on its lines
+        # A sprite at x 0 hides the later ones on its lines, after one at another x
         self.sprites((10, 20, 0, 1), (-128, 20, 0, 1), (30, 24, 0, 2))
         self.assertEqual(
             self.differences((10, 20, 8, 8, RED), (30, 28, 8, 4, GREEN)), []
         )
+
+        self.sprites((-128, 20, 0, 1), (-128, 20, 0, 1), (30, 20, 0, 2))
+        self.assertEqual(self.differences((30, 20, 8, 8, GREEN)), [])
+        # or on the line after one that used up its 320 pixels, though hidden sprites did
+        full = [(-20, 20, 0b1100, 5)] * 9
+        self.sprites(*full, (-128, 20, 0b1100, 5), (-128, 28, 0, 1), (30, 28, 0, 2))
+        self.assertEqual(self.differences((30, 29, 8, 7, GREEN)), [])
+
+    def test_undrawn_features(self):
+        """Refused by name, though the picture matches."""
+        self.assertEqual(self.differences(), [])
+        for register, value, name in (
+            (1, 0x04, "display off"), (0, 0x05, "display off"), (1, 0x40, "mode 4"),
+            (1, 0xC4, "128 KB"), (0, 0x24, "left column"), (0, 0x00, "reduced colours"),
+            (12, 0x89, "shadow/highlight"), (12, 0x83, "interlace"), (12, 0x85, "interlace"),
+            (12, 0x01, "H40 bits"), (12, 0x80, "H40 bits"), (11, 1, "scroll mode 1"),
+            (16, 0x02, "plane size"), (16, 0x20, "plane size"), (16, 0x13, "plane size"),
+            (16, 0x31, "plane size"), (16, 0x33, "plane size"),
+        ):
+            with self.subTest(register=register, value=value):
+                good, self.reg[register] = self.reg[register], value
+                with self.assertRaisesRegex(ValueError, f"{name}.* doesn't draw"):
+                    self.differences()
+                self.reg[register] = good
+        self.reg[12] |= 8
+        self.write([])
+        result = self.run_script()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("shadow/highlight", result.stderr)
 
     def test_changed_after_drawing(self):
         self.cell(0xE000, 2, 1, 1)
@@ -199,8 +228,9 @@ class Genesis(Frame):
         self.assertEqual(result.returncode, 1)
         self.assertIn("2 different pixels", result.stdout)
         self.vram[16] = 0x1111
-        self.cram[1] = 0x00C  # a whole colour changed
-        self.assertEqual(len(self.differences(*picture)), 128)
+        for colour in (0x00C, 0x02E, 0x20E):  # a whole colour changed, in one channel
+            self.cram[1] = colour
+            self.assertEqual(len(self.differences(*picture)), 128)
 
     def test_unreadable(self):
         self.assertEqual(self.run_script().returncode, 2)
@@ -222,6 +252,8 @@ class PCEngine(Frame):
         self.palette = [0] * 512
         self.sat = [0] * 256
         self.scroll = (0, 0)
+        self.layers = 3  # FLAGS: background 1, sprites 2
+        self.display_width, self.memory_width, self.vce = 0x041F, 0, 0
         # Colours 1, 2, 3 of palette 0 for each layer
         for base in (0, 256):
             self.palette[base + 1 : base + 4] = [0o070, 0o700, 0o007]
@@ -241,8 +273,8 @@ class PCEngine(Frame):
             line = row - 10 if 10 <= row < 234 else None
             shown = line is not None
             x, y = self.scroll
-            fields = [0] * 10 + [x, y + line if shown else y, 3 | 8 * shown, line or 0, 0, 0]
-            rows += fields
+            rows += [0] * 6 + [self.display_width] + [0] * 3 + [x, y + line if shown else y]
+            rows += [self.layers | 8 * shown, line or 0, self.memory_width, self.vce]
         files = ("vram", self.vram), ("palette", self.palette), ("sat", self.sat), ("registers", rows)
         for name, data in files:
             (self.dump / f"{name}.bin").write_bytes(struct.pack(f"<{len(data)}H", *data))
@@ -278,6 +310,31 @@ class PCEngine(Frame):
             ),
             [],
         )
+
+    def test_one_layer(self):
+        self.palette[256] = 0o007
+        self.vram[4 * 32 + 4] = 64
+        self.sprites((100, 32, 33, 0))
+        self.layers = 1
+        border = (0, 0, 256, 10, BLUE), (0, 234, 256, 8, BLUE)
+        self.assertEqual(self.differences(*border, (32, 42, 8, 8, RED)), [])
+        self.layers = 2  # the border colour shows in place of the background
+        self.assertEqual(self.differences((0, 0, 256, 242, BLUE), (100, 42, 16, 16, GREEN)), [])
+
+    def test_undrawn_features(self):
+        """Refused by name, though the picture matches."""
+        self.assertEqual(self.differences(), [])
+        for field, value, name in (
+            ("layers", 0, "display off"), ("vce", 0x80, "grayscale"), ("vce", 1, "dot clock"),
+            ("vce", 2, "dot clock"), ("memory_width", 3, "background tiles"),
+            ("memory_width", 4, "four-colour sprites"), ("display_width", 0x0420, "width"),
+        ):
+            with self.subTest(field, value=value):
+                good = getattr(self, field)
+                setattr(self, field, value)
+                with self.assertRaisesRegex(ValueError, f"{name}.* doesn't draw"):
+                    self.differences()
+                setattr(self, field, good)
 
     def test_vertical_flip(self):
         self.vram[36 * 64] = 0xFFFF  # a red top row

@@ -61,9 +61,10 @@ emulator's picture of it.
    ```
 
    It redraws the frame and must report 0 different pixels (exit 0). Otherwise pick another frame:
-   the game changed something while the picture was drawn, or the frame uses a feature the check
-   doesn't draw (the script's header lists what it does). No renderer could be held to the first
-   kind.
+   - Exit 1, some pixels differ: the game changed something while the picture was drawn, so no
+     renderer could match it.
+   - Exit 2, the dump can't be checked: its registers turn on a feature the check doesn't draw,
+     which the message names (shadow/highlight, say), or a file is unreadable.
 4. Import it under a scene id, `<game>_<scene>` in lower-case letters, digits and underscores:
 
    ```sh
@@ -105,8 +106,10 @@ Engine one (`test/pce-test.s`, as in "Checking the script" below), dumps them wi
   when its write beats the line's render point, which varies with the frame (Mesen always does),
   and draws line 101 from `Y = 1` (Mesen: 2). The script checks frames 10 to 18 for this.
 - That a screenshot from another frame fails both checks.
-- `check-scene.py` (above): it redraws the Genesis frames exactly, and reports the PC Engine ROM's
-  raster split and a screenshot from another frame.
+- `check-scene.py` (above): it redraws the Genesis frames exactly, reports a screenshot from
+  another frame, and refuses the PC Engine ROM's grayscale. Two variants of that ROM without
+  grayscale differ only in the raster split: it redraws the one without exactly, and reports the
+  one with.
 
 GTH_DATA is a harness data directory with the cores fetched. From a checkout of
 [game-transformer-harness](https://github.com/zoey-youssef/game-transformer-harness) at the

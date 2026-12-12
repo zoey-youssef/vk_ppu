@@ -33,8 +33,16 @@ dump() {
 
 racket "$here/genesis-test-rom.rkt" "$work/genesis-test.md"
 racket "$here/genesis-test-rom.rkt" --animated "$work/genesis-animated.md"
-ca65 -o "$work/pce.o" "$here/pce-test.s"
-ld65 -C "$here/pce-test.cfg" -o "$work/pce-test.pce" "$work/pce.o"
+# pce_rom NAME [ca65 options]
+pce_rom() {
+  name=$1
+  shift
+  ca65 "$@" -o "$work/$name.o" "$here/pce-test.s"
+  ld65 -C "$here/pce-test.cfg" -o "$work/$name.pce" "$work/$name.o"
+}
+pce_rom pce-test
+pce_rom pce-split -D COLOUR
+pce_rom pce-plain -D COLOUR -D NO_SPLIT
 
 # The Genesis ROM writes its patterns over its first frames (all written by frame 15), then loops.
 dump "$work/genesis-test.md" genesis_plus_gx 30 "$work/genesis"
@@ -72,15 +80,20 @@ if python3 -I "$here/check.py" gth-genesis "$work/animated-mixed" >/dev/null 2>&
   fail "check.py gth-genesis passed a frame-30 screenshot with frame-31 memory"
 fi
 
-# check-scene.py redraws the Genesis frames exactly, and must report a frame whose memory isn't what
-# was drawn: another frame's screenshot, and the PC Engine ROM's raster split (exit 1; 2 is an error).
+# check-scene.py must redraw frames exactly (exit 0), report a frame whose memory isn't what was drawn
+# (1: another frame's screenshot, and a raster split) and refuse what it doesn't draw (2: the PC Engine
+# ROM's grayscale). pce-split and pce-plain differ only in the split, so 1 and 0 are down to it.
+for rom in pce-split pce-plain; do
+  dump "$work/$rom.pce" mednafen_pce_fast 10 "$work/$rom"
+done
 redraws() {
   status=0
   python3 -I "$here/../check-scene.py" "$work/$1" || status=$?
   [ $status = "$2" ] || fail "check-scene.py exited with $status, not $2, on $1"
 }
-for frame in genesis animated-30 animated-31; do redraws $frame 0; done
-for frame in animated-mixed pce; do redraws $frame 1; done
+for frame in genesis animated-30 animated-31 pce-plain; do redraws $frame 0; done
+for frame in animated-mixed pce-split; do redraws $frame 1; done
+redraws pce 2
 
 [ $keep = 1 ] || rm -rf "$work"
 echo "all harness dump checks passed"

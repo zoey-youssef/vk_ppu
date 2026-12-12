@@ -22,6 +22,8 @@
 ;   I/O page mapped into MPR1, which the dump doesn't watch, so the dump must warn about a missed
 ;   write. The late vertical-blank write also restores $0007 before the next frame's display.
 ; - Every dumped register holds a distinctive value (see check.py).
+; Two symbols (ca65 -D) build variants for check-scene.py (harness-check.sh), which doesn't draw
+; grayscale: COLOUR leaves grayscale off, and NO_SPLIT leaves out the raster handler's scroll writes.
 ; Nothing here is copied from a commercial ROM.
 
 .setcpu "huc6280"
@@ -76,8 +78,12 @@ reset:
 	vreg $07, $0000       ; BXR
 	vreg $08, $0000       ; BYR
 
+.ifdef COLOUR
+	lda #$04
+.else
 	lda #$84
-	sta VCE_CTRL          ; 5.37 MHz dot clock (256 pixels), 263 lines, grayscale
+.endif
+	sta VCE_CTRL          ; 5.37 MHz dot clock (256 pixels), 263 lines, grayscale unless COLOUR
 	stz counter
 
 	; Clear all of VRAM (32K words) and all 512 colours, so the dump doesn't depend on the
@@ -251,6 +257,7 @@ irq1:
 	sta $2011
 	and #$04              ; raster compare?
 	beq @not_raster
+.ifndef NO_SPLIT
 	st0 #$07              ; BXR = c + 12
 	lda counter
 	clc
@@ -260,6 +267,7 @@ irq1:
 	adc #$00
 	sta a:VDC_DATA_H
 	vreg $08, 0           ; BYR: restart at row 1 of the background on the next line
+.endif
 	vreg $00, $7001       ; VRAM $7001 = c, both bytes
 	st0 #$02
 	lda counter
