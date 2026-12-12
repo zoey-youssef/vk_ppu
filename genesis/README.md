@@ -40,7 +40,7 @@ Listed in `genesis/games.mk`. A scene is one frame of a game, so it doesn't move
 - Register, scroll or colour changes partway through a frame: the whole frame uses the dump's values.
 - The display turned off, the left column blanked, reduced colours (register 0 bit 2 clear),
   interlace, mode 4 (Master System) and 128 KB of VRAM: those register bits are ignored.
-- The invalid plane sizes (64 x 128 cells and larger, or a size bits' value of 2).
+- The invalid plane sizes (64 x 128 cells and larger, or either size field set to 2).
 
 ## Tests
 

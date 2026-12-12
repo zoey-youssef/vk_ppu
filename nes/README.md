@@ -53,4 +53,5 @@ to `7.bin`.
 - Colours: `pictureColor` (common/ppu.zgal) takes linear colours and sRGB-encodes them, but
   `nesColors` are already sRGB, so they're encoded twice and the pictures (and the approved frames)
   are brighter and more washed out than the emulator's. Kept as it is by decision (2026-10-25), so
-  the frames stay approved; other systems must `srgbDecode` their palette colours first.
+  the frames stay approved. Other systems must encode once: store their sRGB colours as they are
+  (as the Genesis does), or `srgbDecode` them before `pictureColor`.
