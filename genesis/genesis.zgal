@@ -1,0 +1,153 @@
+;; The Genesis's (Mega Drive's) video display processor (VDP), as a ZGAL shader and graph that its
+;; scenes' programs import. It draws a frame from the VDP's memory as tools/dump/genesis.md lays it
+;; out, so emulator dumps load as they are. Planes A and B and the window are drawn; sprites aren't
+;; yet (README.md lists what is supported).
+;;
+;; Each invocation draws one pixel on its own, without shared memory: it looks up each layer's tile
+;; map entry and tile, then keeps the front-most opaque pixel.
+
+;; What every system's PPU shares: Show
+(import "../common/ppu.zgal")
+
+;; The VDP's memories and registers, byte n being the byte at VDP address n. Their 16-bit words are
+;; big-endian, so they're read as bytes.
+(struct Vram
+  (bytes (array uint8 65536)))
+;; 64 colours, 0000BBB0GGG0RRR0 each: 4 palettes of 16
+(struct Cram
+  (bytes (array uint8 128)))
+;; 40 vertical scrolls: planes A and B of each of the 20 columns of 16 pixels
+(struct Vsram
+  (bytes (array uint8 80)))
+(struct Registers
+  (values (array uint8 24)))
+
+;; Which bits of the line pick its horizontal scroll, by register 11's mode: one for the whole
+;; screen, the first 8 lines' repeated (an invalid mode), one per cell of 8 lines, one per line
+(define scrollLineMasks (array uint 0 7 #xF8 #xFF))
+
+;; A CRAM colour as Genesis Plus GX shows it: each 3-bit channel is doubled to 4 bits, widened to
+;; RGB565, then to 8 bits. The result is sRGB, which is what a picture holds, so it's stored as it is
+;; (pictureColor is for linear colours).
+(define (cramColor [word : uint]) : vec4
+  (let* ([r (bitand word 14)]
+         [g (bitand (shr word 4) 14)]
+         [b (bitand (shr word 8) 14)]
+         [r5 (bitor (shl r 1) (shr r 3))]
+         [g6 (bitor (shl g 2) (shr g 2))]
+         [b5 (bitor (shl b 1) (shr b 3))])
+    (vec4 (/ (vec3 (float (bitor (shl r5 3) (shr r5 2)))
+                   (float (bitor (shl g6 2) (shr g6 4)))
+                   (float (bitor (shl b5 3) (shr b5 2))))
+             255.0)
+          1.0)))
+
+;; Draws the picture. A layer's pixel is its CRAM index in bits 0 to 5 and its priority in bit 6, or
+;; 0 where it's transparent.
+(compute-material Vdp
+  (workgroup 8 8)
+  (bindings
+   (vram (buffer Vram))
+   (cram (buffer Cram))
+   (vsram (buffer Vsram))
+   (registers (buffer Registers))
+   (picture (storage-image)))
+
+  (define (vdpRegister [n : uint]) : uint
+    (at registers.values n))
+
+  (define (vramWord [address : uint]) : uint
+    (bitor (shl (at vram.bytes address) 8) (at vram.bytes (+ address 1))))
+
+  (define (vsramWord [n : uint]) : uint
+    (bitor (shl (at vsram.bytes (* n 2)) 8) (at vsram.bytes (+ (* n 2) 1))))
+
+  ;; Pixel (x, y), each taken modulo 8, of the tile a tile map entry names. An entry is the priority
+  ;; (bit 15), the palette (2 bits), the vertical and horizontal flips, and the tile (11 bits). A tile
+  ;; is 8 rows of 4 bytes, two pixels each, the left one in the high bits.
+  (define (entryPixel [entry : uint] [x : uint] [y : uint]) : uint
+    (let* ([column (bitand (if (not= (bitand entry #x0800) 0) (- 7 x) x) 7)]
+           [row (bitand (if (not= (bitand entry #x1000) 0) (- 7 y) y) 7)]
+           [pair (at vram.bytes (+ (* (bitand entry #x7FF) 32) (* row 4) (/ column 2)))]
+           [value (if (= (bitand column 1) 0) (shr pair 4) (bitand pair 15))])
+      (if (= value 0)
+          (uint 0)
+          (bitor value (bitand (shr entry 9) #x30) (shl (shr entry 15) 6)))))
+
+  ;; Plane A's (plane 0) or B's (plane 1) pixel at (x, y) of the screen. left is the plane's left edge
+  ;; on this line: past a window on the left.
+  (define (planePixel [plane : uint] [base : uint] [left : uint] [x : uint] [y : uint]) : uint
+    (let* ([scrollLine (bitand y (at scrollLineMasks (bitand (vdpRegister 11) 3)))]
+           [scrollX (vramWord (+ (shl (bitand (vdpRegister 13) #x3F) 10) (* scrollLine 4) (* plane 2)))]
+           ;; The VDP draws columns of 16 pixels, moved right by the scroll's low 4 bits, which leaves
+           ;; part of a column at the left edge
+           [fine (bitand scrollX 15)]
+           [partial (< (- x left) fine)]
+           [scrollY (cond [(= (bitand (vdpRegister 11) 4) 0) (vsramWord plane)]
+                          ;; The partial column has no scroll of its own: in H40 it's both planes'
+                          ;; last ones combined, in H32 0
+                          [partial (if (not= (bitand (vdpRegister 12) 1) 0)
+                                       (bitand (vsramWord 38) (vsramWord 39))
+                                       (uint 0))]
+                          [else (vsramWord (+ (* (/ (- x fine) 16) 2) plane))])]
+           ;; The VDP's window bug: beside a window on the left, the partial column shows the tiles
+           ;; of the column after it
+           [bugX (if (and partial (> left 0)) (uint 16) (uint 0))]
+           [widthCells (* 32 (+ (bitand (vdpRegister 16) 3) 1))]
+           [heightCells (* 32 (+ (bitand (shr (vdpRegister 16) 4) 3) 1))]
+           [mapX (bitand (+ (- x scrollX) bugX) (- (* widthCells 8) 1))]
+           [mapY (bitand (+ y scrollY) (- (* heightCells 8) 1))]
+           ;; A plane's tile map is 8 KB at most
+           [cell (bitand (* (+ (* (/ mapY 8) widthCells) (/ mapX 8)) 2) #x1FFF)])
+      (entryPixel (vramWord (+ base cell)) mapX mapY)))
+
+  ;; The window's pixel: it doesn't scroll, and its tile map is as wide as the screen needs
+  (define (windowPixel [x : uint] [y : uint]) : uint
+    (let* ([h40 (bitand (vdpRegister 12) 1)]
+           [base (shl (bitand (vdpRegister 3) (if (= h40 1) #x3C #x3E)) 10)]
+           [cell (+ (* (/ y 8) (shl 32 h40)) (/ x 8))])
+      (entryPixel (vramWord (+ base (* cell 2))) x y)))
+
+  (compute
+   (let* ([x globalInvocationId.x]
+          [y globalInvocationId.y]
+          ;; The window replaces plane A left or right of a column of 16 pixels (vdpRegister 17), and on
+          ;; whole lines above or below a row of 8 (vdpRegister 18)
+          [windowX (* (bitand (vdpRegister 17) 31) 16)]
+          [windowY (* (bitand (vdpRegister 18) 31) 8)]
+          [windowRight (not= (bitand (vdpRegister 17) #x80) 0)]
+          [windowBelow (not= (bitand (vdpRegister 18) #x80) 0)]
+          [inWindow (or (= (>= x windowX) windowRight) (= (>= y windowY) windowBelow))]
+          [planeLeft (if windowRight (uint 0) windowX)]
+          [b (planePixel 1 (shl (bitand (vdpRegister 4) 7) 13) 0 x y)]
+          [a (if inWindow
+                 (windowPixel x y)
+                 (planePixel 0 (shl (bitand (vdpRegister 2) #x38) 10) planeLeft x y))]
+          ;; A is in front of B unless only B has priority. Behind both is the backdrop.
+          [front (if (and (not= a 0) (or (>= a 64) (< b 64))) a b)]
+          [index (if (= front 0) (bitand (vdpRegister 7) 63) (bitand front 63))]
+          [color (bitor (shl (at cram.bytes (* index 2)) 8) (at cram.bytes (+ (* index 2) 1)))])
+     (store! picture (ivec2 globalInvocationId.xy) (cramColor color)))))
+
+;; Draws a scene from the four files of its assets. The scene gives the picture's size, as images are
+;; sized before the registers are read: 320 (H40) or 256 (H32) by 224 or 240 pixels.
+(graph GenesisGraph
+  (parameter headless bool)
+  (parameter capture bool)
+  (parameter pictureWidth uint)
+  (parameter pictureHeight uint)
+  (buffer-file vram Vram "vram.bin")
+  (buffer-file cram Cram "cram.bin")
+  (buffer-file vsram Vsram "vsram.bin")
+  (buffer-file registers Registers "registers.bin")
+  (image picture rgba8 (fixed pictureWidth pictureHeight) #:frames per-frame)
+  (sampler nearest #:filter nearest)
+  ;; Shown in a window; headless, the capture reads the picture
+  (target screen (surface #:depth none) #:when (not headless))
+
+  (material vdp Vdp vram cram vsram registers picture #:invocations (pictureWidth pictureHeight))
+  (material showing Show picture (pictureSampler nearest) #:when (not headless))
+
+  (dispatch render vdp)
+  (draw show screen showing 3 #:when (not headless))
+  (readback captured picture #:when capture))

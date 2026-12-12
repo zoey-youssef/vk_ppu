@@ -62,12 +62,24 @@ $(OUT)/compare_screenshots: tests/compare_screenshots.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) -o $@ $< $(CFLAGS) $(ZGAL_CFLAGS)
 
-test: all $(OUT)/compare_screenshots
-	tests/run_screenshot_tests.sh $(OUT)/compare_screenshots $(RECEIVED) $(CAPTURE_FRAMES) native $(GAMES)
+# The program that draws the Genesis planes test's cases (tests/genesis/planes_test.py)
+GENESIS_TEST = tests/genesis/genesis_planes.zgal
+$(eval $(call zgal-program,$(GENESIS_TEST),$(OUT)/genesis_planes,genesis_planes))
+$(eval $(call zgal-web-program,$(GENESIS_TEST),$(OUT)/web/genesis_planes))
+
+# Runs both tests even if the first fails
+test: all $(OUT)/compare_screenshots $(OUT)/genesis_planes/genesis_planes
+	@status=0; \
+	tests/genesis/planes_test.py $(OUT)/compare_screenshots native || status=1; \
+	tests/run_screenshot_tests.sh $(OUT)/compare_screenshots $(RECEIVED) $(CAPTURE_FRAMES) native $(GAMES) || status=1; \
+	exit $$status
 
 # The web builds' frames, under Node with Dawn, against the same approved screenshots
-test-web: web $(OUT)/compare_screenshots
-	tests/run_screenshot_tests.sh $(OUT)/compare_screenshots $(OUT)/screenshots-web $(CAPTURE_FRAMES) web $(GAMES)
+test-web: web $(OUT)/compare_screenshots $(OUT)/web/genesis_planes
+	@status=0; \
+	tests/genesis/planes_test.py $(OUT)/compare_screenshots web || status=1; \
+	tests/run_screenshot_tests.sh $(OUT)/compare_screenshots $(OUT)/screenshots-web $(CAPTURE_FRAMES) web $(GAMES) || status=1; \
+	exit $$status
 
 approve-screenshots:
 	@for game in $(GAMES); do \

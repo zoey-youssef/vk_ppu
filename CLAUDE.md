@@ -1,7 +1,8 @@
 # ppu
 
 Retro picture processing units as Vulkan compute pipelines, written in ZGAL (zgal, the
-`external/zgal` submodule). NES today; SNES support is still planned.
+`external/zgal` submodule). The NES, and the Genesis without sprites so far; SNES support is still
+planned.
 
 ## Build and test
 
@@ -26,6 +27,7 @@ runs `make test` and `make test-web` on the Mac's.
 
 - [README.md](README.md): layout, building and running, screenshot tests and references, CI
 - [nes/README.md](nes/README.md): the NES PPU, its games and what it supports
+- [genesis/README.md](genesis/README.md): the Genesis VDP, its scenes, what it supports and its tests
 - [tools/dump/README.md](tools/dump/README.md): which tool dumps which system, checking and
   importing a scene from the harness, and ROM licensing
 - [tools/dump/genesis.md](tools/dump/genesis.md): Genesis and Sega CD dump formats
