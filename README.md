@@ -32,7 +32,8 @@ Genesis and PC Engine scenes, one frame each from the game harness, go in `<syst
 any frames that failed.
 
 The games also run on the web (WebGPU), from TypeScript and WGSL the same ZGAL compiles to. That
-needs Node 24 and npm as well.
+needs Node 24 and npm as well, and the first `make web` downloads the wasi-sdk zgal pins into
+`external/zgal/.cache` (unless `WASI_SDK_PATH` names one).
 
     make web                   # builds build/web/smb3 and build/web/batman
     python3 -m http.server -d build/web/smb3   # then open http://localhost:8000/smb3.zgal.html
