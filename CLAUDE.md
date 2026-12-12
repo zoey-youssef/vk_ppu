@@ -11,10 +11,11 @@ Retro picture processing units as Vulkan compute pipelines, written in ZGAL (zga
     make test             # native screenshot tests, with validation (incl. sync)
     make test-web         # the web builds' screenshot tests, under Node
     make test-tools       # dump tool tests (Racket, Python 3)
-    make test-scripts     # the test scripts' own tests (no GPU)
+    make test-scripts     # the test scripts' and pre-push hook's own tests (no GPU)
 
 CI (`.github/workflows/ci.yml`, `test.yml`) runs these on every pushed commit, plus the dump
-checks in `tools/dump` (see its README).
+checks in `tools/dump` (see its README). CI has no GPU: the [pre-push hook](README.md#pre-push-hook)
+runs `make test` and `make test-web` on the Mac's.
 
 ## Rules
 

@@ -26,7 +26,7 @@ Genesis and PC Engine scenes, one frame each from the game harness, go in `<syst
                                # and compares them with tests/approved
     make approve-screenshots   # accepts the last run's frames
     make test-tools            # tests the dump tools (tools/dump, Racket and Python 3)
-    make test-scripts          # tests the test scripts themselves (no GPU)
+    make test-scripts          # tests the test scripts and the pre-push hook (no GPU)
 
 `make test` and `make test-web` end with a line per game, such as `smb3: 8/8 frames ok`, which names
 any frames that failed.
@@ -56,7 +56,7 @@ commits a working branch has beyond `main`, or those a push to `main` brings (at
 20). Each one is built on Ubuntu 24.04 with clang++, then runs `make test` (natively, on lavapipe,
 Mesa's software Vulkan driver, with validation including synchronization validation) and `make
 test-web` (under Node with Dawn, also on lavapipe), and gets a `test` commit status. The same job
-tests the test scripts (`make test-scripts`) and the dump tools: `make test-tools`, and the Mesen dump check (`tools/dump/test/check.sh`, run
+tests the test scripts and the pre-push hook (`make test-scripts`) and the dump tools: `make test-tools`, and the Mesen dump check (`tools/dump/test/check.sh`, run
 with Mesen 2's Linux release and cc65 from apt; see
 [tools/dump/README.md](tools/dump/README.md#checking-the-script) to run it locally). Commits from
 before the check existed skip it. The runner's setup and the commit listing are zgal's
@@ -78,6 +78,30 @@ Success and failure post as they are; a cancelled, timed-out, missing or unreada
 CI tests the pinned zgal. A canary (`.github/workflows/canary.yml`, weekly or by hand with
 `gh workflow run canary.yml`) runs the same tests on `main` against zgal's newest commit,
 to catch breakage before the pin is bumped; nothing depends on it.
+
+## Pre-push hook
+
+CI has only lavapipe, so `tools/git-hooks/pre-push` runs the screenshot tests of each pushed ref's
+tip on the machine's GPU (MoltenVK on the Mac, and Dawn on Metal for the web builds). Install it once
+per checkout, for all its worktrees:
+
+    git config core.hooksPath tools/git-hooks
+
+It builds the pushed commit, then runs `make test` and `make test-web`, printing each one's result
+and each game's summary (`smb3: 8/8 frames ok`); any failure blocks the push. `git push --no-verify`
+skips it. It skips with a notice a push that only deletes refs, commits the remote already has, and a
+machine without a GPU (zgal's `tools/gpu-detect.sh`). If it can't look for one, or the `external/zgal`
+submodule isn't checked out, it blocks the push rather than skip the tests.
+
+It tests the pushed commit, not the pushing worktree's files, in the checkout's own worktree
+`.git/ppu-pre-push`, with the zgal the commit pins (which must be pushed). That worktree is kept
+between pushes so builds are incremental; the first push sets it up, downloading zgal and wasi-sdk.
+Its `build/logs` hold the full output, and `build/screenshots` and `build/screenshots-web` the
+captured frames.
+
+It holds the machine-wide GPU lock while it builds and tests (zgal's `tools/gpu-lock.sh`, which
+zgal's own pre-push hook takes too), so pushes from either repository take turns. Running `make test`
+by hand doesn't take the lock.
 
 # Screenshots
 
