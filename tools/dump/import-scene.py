@@ -12,9 +12,10 @@ directory, and the scene is then:
 
 The repository is public, so info.txt names the recording by its file name, without its path.
 
-A dump is refused, with nothing written, when it has warnings, isn't from a recording or a pinned
-core, lacks a file or has one of the wrong size or an unknown one, or when the scene exists
-already (delete it first to import it again). Exit status: 0 imported, 1 refused, 2 usage.
+A dump is refused, with nothing written, when its formatVersion isn't the one ppu reads, when it
+has warnings, isn't from a recording or a pinned core, lacks a file or has one of the wrong size
+or an unknown one, or when the scene exists already (delete it first to import it again).
+Exit status: 0 imported, 1 refused, 2 usage.
 Run check-scene.py on the dump first: this script doesn't compare its memory with its picture.
 See tools/dump/README.md, "Importing a scene".
 """
@@ -26,6 +27,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+
+# info.txt's formatVersion that ppu reads, as in test/check.py (GTH_FORMAT_VERSION)
+FORMAT_VERSION = "1"
 
 # info.txt's console: the system's directory and its files' sizes (None: rows * rowBytes)
 SYSTEMS = {
@@ -69,6 +73,11 @@ def import_scene(dump, scene, root=ROOT):
     if not re.fullmatch(r"[a-z][a-z0-9]*(_[a-z0-9]+)+", scene):
         raise Refused(f"{scene!r} isn't a scene id: <game>_<scene>, in a-z, 0-9 and _")
     pairs = read_info(dump / "info.txt")
+    version = dict(pairs).get("formatVersion")
+    if version is None:
+        raise Refused("info.txt has no formatVersion: dump the frame again with a newer harness")
+    if version != FORMAT_VERSION:
+        raise Refused(f"the dump's formatVersion is {version}, and ppu reads {FORMAT_VERSION}")
     warnings = [value for key, value in pairs if key == "warning"]
     if warnings:
         raise Refused("the dump has warnings: " + "; ".join(warnings))

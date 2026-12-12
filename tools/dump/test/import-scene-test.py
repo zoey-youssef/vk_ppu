@@ -15,7 +15,8 @@ spec = importlib.util.spec_from_file_location("import_scene", SCRIPT)
 tool = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tool)
 
-INFO = """console={console}
+INFO = """formatVersion=1
+console={console}
 core=a_core
 libraryVersion=v1 abc
 pin=0123456789abcdef0123456789abcdef01234567
@@ -82,6 +83,16 @@ class ImportScene(unittest.TestCase):
                 )
                 reference = self.root / "tests" / "reference" / f"{scene}.png"
                 self.assertEqual(reference.read_bytes(), self.png)
+
+    def test_format_version(self):
+        for new, reason in (
+            ("formatVersion=2\n", "formatVersion is 2, and ppu reads 1"),
+            ("", "no formatVersion: dump the frame again"),
+        ):
+            with self.subTest(new):
+                self.write()
+                self.edit("formatVersion=1\n", new)
+                self.refuses(reason)
 
     def test_recording_paths(self):
         for i, path in enumerate(("game-1.gthrec", "a b/game-1.gthrec/", r"C:\in\game-1.gthrec")):

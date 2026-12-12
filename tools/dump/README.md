@@ -81,7 +81,8 @@ emulator's picture of it.
 5. Commit both. The system's `games.mk` lists a scene only once its renderer can draw it.
 
 Both scripts need only Python 3. `import-scene.py` doesn't run the check itself. It writes
-nothing and exits with 1 when the dump has warnings, isn't from a recording or a pinned core, or
+nothing and exits with 1 when the dump's `formatVersion` isn't 1, or is missing (dump the frame
+again with the harness CI pins), when it has warnings, isn't from a recording or a pinned core, or
 has a missing, unknown or wrongly sized file, and when the scene exists already (delete it first
 to import it again). `make test-tools` runs their tests
 (`test/check-scene-test.py`, `test/import-scene-test.py`).
@@ -135,8 +136,9 @@ and the harness builds them on `ubuntu-latest`, so a core rebuilt on a newer Ubu
 with a notice that it was skipped. To move CI to a newer
 harness, change `HARNESS_SHA` (and the uv version, if the harness's changed) and the commit in the
 links to the harness's docs, which `harness-check.sh` compares with it. If the harness
-raised `formatVersion`, the check fails until `GTH_FORMAT_VERSION` in `test/check.py` follows:
-first check what changed against everything here that reads a dump.
+raised `formatVersion`, the check fails until `GTH_FORMAT_VERSION` in `test/check.py` follows, and
+`FORMAT_VERSION` in `import-scene.py` with it: first check what changed against everything here
+that reads a dump.
 
 ## Games, BIOS files and licensing
 
