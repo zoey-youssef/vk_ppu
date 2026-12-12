@@ -80,6 +80,16 @@ if python3 -I "$here/check.py" gth-genesis "$work/animated-mixed" >/dev/null 2>&
   fail "check.py gth-genesis passed a frame-30 screenshot with frame-31 memory"
 fi
 
+# They must catch a dump in another format version, and one that gives none.
+rm -rf "$work/genesis-version"
+cp -r "$work/genesis" "$work/genesis-version"
+for edit in 's/^formatVersion=.*/formatVersion=0/' '/^formatVersion=/d'; do
+  sed "$edit" "$work/genesis/info.txt" >"$work/genesis-version/info.txt"
+  if python3 -I "$here/check.py" gth-genesis "$work/genesis-version" >/dev/null 2>&1; then
+    fail "check.py gth-genesis passed a dump with another formatVersion ($edit)"
+  fi
+done
+
 # check-scene.py must redraw frames exactly (exit 0), report a frame whose memory isn't what was drawn
 # (1: another frame's screenshot, and a raster split) and refuse what it doesn't draw (2: the PC Engine
 # ROM's grayscale). pce-split and pce-plain differ only in the split, so 1 and 0 are down to it.

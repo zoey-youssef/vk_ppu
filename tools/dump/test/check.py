@@ -9,7 +9,7 @@ game harness's `gth dump --rom` (gth-genesis, gth-pce; run by harness-check.sh).
 
 The expected values follow from what snes-test.s, pce-test.s and genesis-test-rom.rkt write; see
 their header comments. A `gth dump` holds the memory and registers at the frame's end, so the
-gth modes check only what holds then (the harness's docs/dump.md, "Where these differ").
+gth modes check only what holds then (the harness's docs/dump.md, "Files").
 """
 
 import struct
@@ -282,10 +282,17 @@ def check_pce(directory):
                      lambda y: regs[y]["SCROLL_Y"] % 8 == 0)
 
 
-# gth dump (harness-check.sh). Both modes check info.txt's common keys: the core, a pinned build,
-# frame-end values, no warnings.
+# info.txt's formatVersion that ppu reads: the harness raises it when a format changes (its
+# docs/dump.md, "Format version"). Moving to a new one means checking every reader here against it:
+# this file, check-scene.py, import-scene.py and the renderers.
+GTH_FORMAT_VERSION = "1"
+
+
+# gth dump (harness-check.sh). Both modes check info.txt's common keys: the format version, the
+# core, a pinned build, frame-end values, no warnings.
 def gth_info(directory, console, core):
     meta = info(directory)
+    expect("formatVersion", meta.get("formatVersion"), [GTH_FORMAT_VERSION])
     expect("console", meta.get("console"), [console])
     expect("core", meta.get("core"), [core])
     expect("pin is the cores.lock build", meta.get("pin", ["unpinned"])[0] not in ("", "unpinned"), True)

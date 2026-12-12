@@ -92,8 +92,8 @@ It builds the Genesis test ROM (`test/genesis-test-rom.rkt`, plain and `--animat
 Engine one (`test/pce-test.s`, as in "Checking the script" below), dumps them with `gth dump
 --rom` and checks the dumps with `test/check.py gth-genesis` and `gth-pce`:
 
-- `info.txt`: the console, the core, a pinned build (`pin`), `perLine=no`, no warnings, and for
-  the PC Engine the framing options, `firstLine=14`, 242 rows of 32 bytes.
+- `info.txt`: the format version, the console, the core, a pinned build (`pin`), `perLine=no`, no
+  warnings, and for the PC Engine the framing options, `firstLine=14`, 242 rows of 32 bytes.
 - Genesis: every byte of VRAM, CRAM, VSRAM and the 24 registers against the ROM's patterns (the
   animated ROM's CRAM entry 1 aside), and a 320x224 screenshot in CRAM's colours only (Genesis
   Plus GX's 5- and 6-bit widening), at least 16 of them. The animated ROM's CRAM must differ
@@ -105,7 +105,8 @@ Engine one (`test/pce-test.s`, as in "Checking the script" below), dumps them wi
   the boundary between lines 100 and 101: pce_fast applies the handler's `BYR` at line 100 only
   when its write beats the line's render point, which varies with the frame (Mesen always does),
   and draws line 101 from `Y = 1` (Mesen: 2). The script checks frames 10 to 18 for this.
-- That a screenshot from another frame fails both checks.
+- That a screenshot from another frame fails both checks, and a missing or other format version
+  fails.
 - `check-scene.py` (above): it redraws the Genesis frames exactly, reports a screenshot from
   another frame, and refuses the PC Engine ROM's grayscale. Two variants of that ROM without
   grayscale differ only in the raster split: it redraws the one without exactly, and reports the
@@ -128,7 +129,9 @@ cores it runs, with `test/gth-fetch-cores.py`: `gth cores fetch` loads every cor
 and the harness builds them on `ubuntu-latest`, so a core rebuilt on a newer Ubuntu (fbneo, on
 26.04) doesn't load on 24.04. A commit without the check (from before it) shows its job green
 with a notice that it was skipped. To move CI to a newer
-harness, change `HARNESS_SHA` (and the uv version, if the harness's changed).
+harness, change `HARNESS_SHA` (and the uv version, if the harness's changed). If the harness
+raised `formatVersion`, the check fails until `GTH_FORMAT_VERSION` in `test/check.py` follows:
+first check what changed against everything here that reads a dump.
 
 ## Games, BIOS files and licensing
 
