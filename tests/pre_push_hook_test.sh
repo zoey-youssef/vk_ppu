@@ -218,6 +218,21 @@ push "$(fresh good):refs/heads/changed"
 result changed-worktree-blocks-the-push $?
 git -C "$repo/.git/ppu-pre-push" checkout -q state.txt
 
+# Nor over changes in its zgal, even one that has lost its .git file
+zgal=$repo/.git/ppu-pre-push/external/zgal
+echo edited > "$zgal/pin.txt"
+push "$(fresh good):refs/heads/changed-zgal"
+[ $status -ne 0 ] && [ -z "$(recorded)" ] && has 'external/zgal has uncommitted changes' &&
+    [ "$(cat "$zgal/pin.txt")" = edited ]
+result changed-zgal-blocks-the-push $?
+mv "$zgal/.git" "$tmp/moved-zgal-git-file"
+push "$(fresh good):refs/heads/broken-zgal"
+[ $status -ne 0 ] && [ -z "$(recorded)" ] && has 'has files but no .git' &&
+    [ "$(cat "$zgal/pin.txt")" = edited ]
+result zgal-without-git-file-blocks-the-push $?
+mv "$tmp/moved-zgal-git-file" "$zgal/.git"
+git -C "$zgal" checkout -q pin.txt
+
 # A checkout that is itself a submodule (as personal-site's is): the hook works there, and when its
 # pre-push worktree has lost its .git file, where git finds the submodule's repository instead, the
 # push is blocked and the user's uncommitted work and HEAD are left alone

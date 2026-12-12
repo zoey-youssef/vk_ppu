@@ -40,7 +40,14 @@ usable() {
         return 1
     fi
     unchanged "$worktree" || return 1
-    [ ! -e "$worktree/external/zgal/.git" ] || unchanged "$worktree/external/zgal"
+    # git submodule update would write over the files of a zgal that has lost its .git file
+    local zgal=$worktree/external/zgal
+    if [ -e "$zgal/.git" ]; then
+        unchanged "$zgal"
+    elif [ -n "$(ls -A "$zgal" 2>/dev/null)" ]; then
+        echo "pre-push: $zgal has files but no .git"
+        return 1
+    fi
 }
 
 if [ -e "$worktree" ]; then
