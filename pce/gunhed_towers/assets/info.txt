@@ -1,0 +1,13 @@
+console=PC Engine
+core=mednafen_pce_fast
+libraryVersion=v1.31.0.0 2696b35
+pin=2696b350c9bcb04a8cfd0297d4dd10b99e3edaec
+recording=gunhed-20261207T001712Z-13413-0003.gthrec
+coreOptions=pce_fast_initial_scanline=0,pce_fast_last_scanline=241
+frame=3000
+width=256
+height=242
+firstLine=14
+rows=242
+rowBytes=32
+perLine=no

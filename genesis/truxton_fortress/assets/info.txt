@@ -1,0 +1,10 @@
+console=Genesis
+core=genesis_plus_gx
+libraryVersion=v1.7.4 b2b490f
+pin=b2b490f0746424071bc6394e8c316c9a71dbd32d
+recording=truxton-md-20261206T002625Z-8064-0004.gthrec
+coreOptions=
+frame=1125
+width=320
+height=224
+perLine=no
