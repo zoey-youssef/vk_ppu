@@ -164,7 +164,8 @@ git -C "$repo/external/zgal" commit -q --allow-empty -m unpushed
 git -C "$repo" commit -q -am unpushed
 push HEAD:refs/heads/unpushed
 [ $status -ne 0 ] && [ -z "$(remote_sha unpushed)" ] && [ -z "$(recorded)" ] &&
-    has "can't check out the submodules" && has "couldn't run the tests"
+    has "can't check out the submodules" && has "If zgal's commit isn't pushed, push it" &&
+    has 'delete that directory' && has "couldn't run the tests"
 result unpushed-pin-blocks-the-push $?
 git -C "$repo" checkout -q main
 git -C "$repo" submodule --quiet update
@@ -174,6 +175,13 @@ mv "$repo/.git/ppu-pre-push" "$tmp/moved-away"
 push "$(fresh good):refs/heads/gone"
 [ $status -eq 0 ] && [ -n "$(recorded)" ]
 result missing-worktree-is-made-again $?
+
+# Even if its registration is locked, as by an interrupted git worktree add
+git -C "$repo" worktree lock "$repo/.git/ppu-pre-push"
+mv "$repo/.git/ppu-pre-push" "$tmp/moved-away-locked"
+push "$(fresh good):refs/heads/gone-locked"
+[ $status -eq 0 ] && [ -n "$(recorded)" ]
+result missing-locked-worktree-is-made-again $?
 
 # One that can't be checked out (here locked, as by an interrupted checkout) blocks the push
 lock=$repo/.git/worktrees/$(basename "$(git -C "$repo/.git/ppu-pre-push" rev-parse --git-dir)")/index.lock

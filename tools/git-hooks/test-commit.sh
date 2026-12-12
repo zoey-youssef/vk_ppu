@@ -46,8 +46,9 @@ usable() {
 if [ -e "$worktree" ]; then
     usable && git -C "$worktree" checkout -q --detach "$commit"
 else
-    # -f: the path may still be registered, if the directory was deleted by hand
-    git --git-dir="$common" worktree add -q -f --detach "$worktree" "$commit"
+    # -f: the path may still be registered, if the directory was deleted by hand; twice, as a
+    # worktree add killed partway leaves the registration locked
+    git --git-dir="$common" worktree add -q -f -f --detach "$worktree" "$commit"
 fi || {
     echo "pre-push: can't check out $commit into $worktree; fix or delete that directory, then push again"
     exit 2
@@ -55,7 +56,8 @@ fi || {
 cd "$worktree" || exit 2
 # The zgal the commit pins, which zgal's remote must have
 git submodule --quiet update --init --recursive || {
-    echo "pre-push: can't check out the submodules $commit pins (is zgal's commit pushed?)"
+    echo "pre-push: can't check out the submodules $commit pins in $worktree"
+    echo "  If zgal's commit isn't pushed, push it; otherwise fix or delete that directory. Then push again"
     exit 2
 }
 
