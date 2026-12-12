@@ -1,0 +1,306 @@
+"""Tests check-scene.py on small made-up frames: python3 tools/dump/test/check-scene-test.py
+
+Each test lists the rectangles the hardware would show, written out by hand, and the check must
+find exactly the pixels where the memory disagrees."""
+
+import importlib.util
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+import zlib
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parents[1] / "check-scene.py"
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("check_scene", SCRIPT)
+tool = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tool)
+
+BLACK, RED, GREEN, BLUE = "black", "red", "green", "blue"
+# Each console's brightest red, green and blue, as its core outputs them
+GENESIS = {BLACK: (0, 0, 0), RED: (239, 0, 0), GREEN: (0, 239, 0), BLUE: (0, 0, 239)}
+PCE = {BLACK: (0, 0, 0), RED: (255, 0, 0), GREEN: (0, 255, 0), BLUE: (0, 0, 255)}
+
+
+def png(width, height, rectangles, colours):
+    """A black PNG with (x, y, width, height, colour) rectangles painted in order."""
+    rows = [bytearray(width * 3) for _ in range(height)]
+    for left, top, w, h, colour in rectangles:
+        for y in range(top, top + h):
+            rows[y][left * 3 : (left + w) * 3] = bytes(colours[colour]) * w
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    raw = b"".join(b"\0" + row for row in rows)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(raw))
+        + chunk(b"IEND", b"")
+    )
+
+
+class Frame(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.dump = Path(directory.name)
+
+    def differences(self, *rectangles):
+        self.write(rectangles)
+        return tool.differences(self.dump)
+
+    def run_script(self):
+        command = [sys.executable, str(SCRIPT), str(self.dump)]
+        return subprocess.run(command, capture_output=True, text=True)
+
+
+class Genesis(Frame):
+    """320 x 224, 32 x 32 cell planes: A at $C000, B at $E000, window $B000, sprites $A800,
+    scroll $AC00. Tiles 1 to 3 are solid red, green and blue; tile 4 has only a red left column."""
+
+    def setUp(self):
+        super().setUp()
+        self.vram = [0] * 0x8000
+        for tile in (1, 2, 3):
+            self.vram[tile * 16 : tile * 16 + 16] = [tile * 0x1111] * 16
+        self.vram[4 * 16 : 5 * 16 : 2] = [0x1000] * 8
+        self.cram = [0, 0x00E, 0x0E0, 0xE00] + [0] * 60
+        self.vsram = [0] * 40
+        self.reg = [0] * 24
+        self.reg[1:6] = [0x44, 0x30, 0x2C, 0x07, 0x54]
+        self.reg[12], self.reg[13] = 0x81, 0x2B
+
+    def write(self, rectangles):
+        for name, data in (("vram", self.vram), ("cram", self.cram), ("vsram", self.vsram)):
+            (self.dump / f"{name}.bin").write_bytes(struct.pack(f">{len(data)}H", *data))
+        (self.dump / "registers.bin").write_bytes(bytes(self.reg))
+        (self.dump / "info.txt").write_text("console=Genesis\n")
+        (self.dump / "screenshot.png").write_bytes(png(320, 224, rectangles, GENESIS))
+
+    def cell(self, base, column, row, entry):
+        self.vram[base // 2 + row * 32 + column] = entry
+
+    def sprites(self, *sprites):
+        """(x, y, size bits, tile map entry) each, linked in order."""
+        for i, (x, y, size, entry) in enumerate(sprites):
+            link = i + 1 if i + 1 < len(sprites) else 0
+            at = 0xA800 // 2 + i * 4
+            self.vram[at : at + 4] = [y + 128, size << 8 | link, entry, x + 128]
+
+    def test_priorities(self):
+        # Columns 2 and 34 are the same cell of a 32-cell plane
+        for column, a, b in ((2, 1, 2), (4, 1, 0x8002), (6, 0x8001, 0x8002)):
+            self.cell(0xC000, column, 1, a)
+            self.cell(0xE000, column, 1, b)
+        self.sprites((48, 8, 0, 3), (16, 8, 0, 3))
+        self.assertEqual(
+            self.differences(
+                *((x + 256, 8, 8, 8, c) for x, c in ((16, RED), (32, GREEN), (48, RED))),
+                (16, 8, 8, 8, BLUE), (32, 8, 8, 8, GREEN), (48, 8, 8, 8, RED),
+            ),
+            [],
+        )
+
+    def test_scroll(self):
+        self.reg[16] = 1  # 64 x 32 cells, so row 1 is 64 cells in
+        self.vram[0xC000 // 2 + 64 + 2] = 4
+        self.vram[0xE000 // 2 + 64 + 4] = 0x804  # flipped: its right column
+        self.vram[0xAC00 // 2 : 0xAC00 // 2 + 2] = [3, 0x3FF]
+        self.vsram[:2] = [2, 0]
+        self.assertEqual(self.differences((19, 6, 1, 8, RED), (38, 8, 1, 8, RED)), [])
+        # Per line: line 10 of A by 5, the others not at all
+        self.reg[11] = 3
+        self.vram[0xAC00 // 2 : 0xAC00 // 2 + 2] = [0, 0]
+        self.vram[0xAC00 // 2 + 20] = 5
+        self.assertEqual(
+            self.differences(
+                (16, 6, 1, 8, RED), (16, 10, 1, 1, BLACK), (21, 10, 1, 1, RED),
+                (39, 8, 1, 8, RED),
+            ),
+            [],
+        )
+
+        # Per row of cells: lines 8 to 15 by 5
+        self.reg[11] = 2
+        self.vram[0xAC00 // 2 + 16] = 5
+        self.vram[0xAC00 // 2 + 20] = 0
+        self.assertEqual(
+            self.differences((16, 6, 1, 2, RED), (21, 8, 1, 6, RED), (39, 8, 1, 8, RED)), []
+        )
+
+    def test_vertical_scroll_per_column(self):
+        self.reg[11] = 4
+        self.cell(0xC000, 2, 1, 1)
+        self.cell(0xC000, 4, 1, 1)
+        self.cell(0xE000, 6, 1, 2)
+        self.vsram[2:8] = [3, 0, 0, 0, 0, 5]  # A in cells 2-3, B in cells 6-7
+        self.assertEqual(
+            self.differences(
+                (16, 5, 8, 8, RED), (32, 8, 8, 8, RED), (48, 3, 8, 8, GREEN),
+                (272, 8, 8, 8, RED), (288, 8, 8, 8, RED), (304, 8, 8, 8, GREEN),
+            ),
+            [],
+        )
+
+    def test_vertical_flips(self):
+        self.vram[6 * 16 : 6 * 16 + 2] = [0x1111] * 2  # a red top row
+        self.cell(0xC000, 2, 1, 0x1006)
+        self.sprites((100, 50, 1, 0x1006))  # two tiles high
+        self.assertEqual(
+            self.differences((16, 15, 8, 1, RED), (272, 15, 8, 1, RED), (100, 65, 8, 1, RED)), []
+        )
+
+    def test_window_replaces_plane_a(self):
+        self.reg[17] = 0x80 | 19  # from x 304
+        self.cell(0xC000, 6, 0, 1)  # also at x 304, under the window
+        self.vram[0xB000 // 2 + 39] = 2  # 64 cells a row
+        self.assertEqual(self.differences((48, 0, 8, 8, RED), (312, 0, 8, 8, GREEN)), [])
+
+    def test_sprites(self):
+        # 2 x 2 tiles go down the columns first; a flip mirrors the whole sprite
+        self.vram[5 * 16 : 6 * 16] = self.vram[16:32]
+        self.vram[7 * 16 : 8 * 16] = self.vram[48:64]
+        self.sprites((100, 50, 0b0101, 0x804), (104, 54, 0, 2))
+        # Tiles 4 to 7, flipped: 6 (empty) and 7 (blue) left, 4 (one column) and 5 (red) right
+        self.assertEqual(
+            self.differences(
+                (104, 54, 8, 8, GREEN), (100, 58, 8, 8, BLUE), (108, 58, 8, 8, RED),
+                (115, 50, 1, 8, RED),
+            ),
+            [],
+        )
+
+    def test_sprite_limits(self):
+        self.sprites(*((i * 10, 20, 0, 1) for i in range(22)))
+        self.assertEqual(self.differences(*((i * 10, 20, 8, 8, RED) for i in range(20))), [])
+        # A line also stops after 320 sprite pixels, even off screen: ten 32-wide sprites
+        self.sprites(*[(-20, 20, 0b1100, 5)] * 10, (30, 20, 0, 1))
+        self.assertEqual(self.differences(), [])
+        # A sprite at x 0 hides the later ones on its lines
+        self.sprites((10, 20, 0, 1), (-128, 20, 0, 1), (30, 24, 0, 2))
+        self.assertEqual(
+            self.differences((10, 20, 8, 8, RED), (30, 28, 8, 4, GREEN)), []
+        )
+
+    def test_changed_after_drawing(self):
+        self.cell(0xE000, 2, 1, 1)
+        picture = [(x, 8, 8, 8, RED) for x in (16, 272)]
+        self.assertEqual(self.differences(*picture), [])
+        result = self.run_script()
+        self.assertEqual((result.returncode, result.stdout), (0, f"{self.dump}: 0 different pixels\n"))
+        self.vram[16] = 0x1112  # one pixel of the tile, on screen twice
+        self.assertEqual(self.differences(*picture), [(19, 8), (275, 8)])
+        result = self.run_script()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("2 different pixels", result.stdout)
+        self.vram[16] = 0x1111
+        self.cram[1] = 0x00C  # a whole colour changed
+        self.assertEqual(len(self.differences(*picture)), 128)
+
+    def test_unreadable(self):
+        self.assertEqual(self.run_script().returncode, 2)
+        self.write([])
+        (self.dump / "vram.bin").write_bytes(b"")
+        self.assertEqual(self.run_script().returncode, 2)
+        self.write([])
+        (self.dump / "info.txt").write_text("console=SNES\n")
+        self.assertEqual(self.run_script().returncode, 2)
+
+
+class PCEngine(Frame):
+    """256 x 242, displayed from row 10 for 224 lines; background tiles 64 to 66 and sprite cells
+    32 to 35 hold red, green and blue."""
+
+    def setUp(self):
+        super().setUp()
+        self.vram = [100] * 1024 + [0] * 0x7C00  # the map, of an empty tile
+        self.palette = [0] * 512
+        self.sat = [0] * 256
+        self.scroll = (0, 0)
+        # Colours 1, 2, 3 of palette 0 for each layer
+        for base in (0, 256):
+            self.palette[base + 1 : base + 4] = [0o070, 0o700, 0o007]
+        for tile, value in ((64, 1), (65, 2), (66, 3)):
+            self.vram[tile * 16 : tile * 16 + 8] = [
+                (0xFF if value & 1 else 0) | (0xFF00 if value & 2 else 0)
+            ] * 8
+        for cell, value in ((32, 1), (33, 2), (34, 3)):
+            for plane in (0, 1):
+                if value >> plane & 1:
+                    at = cell * 64 + plane * 16
+                    self.vram[at : at + 16] = [0xFFFF] * 16
+
+    def write(self, rectangles):
+        rows = []
+        for row in range(242):
+            line = row - 10 if 10 <= row < 234 else None
+            shown = line is not None
+            x, y = self.scroll
+            fields = [0] * 10 + [x, y + line if shown else y, 3 | 8 * shown, line or 0, 0, 0]
+            rows += fields
+        files = ("vram", self.vram), ("palette", self.palette), ("sat", self.sat), ("registers", rows)
+        for name, data in files:
+            (self.dump / f"{name}.bin").write_bytes(struct.pack(f"<{len(data)}H", *data))
+        (self.dump / "info.txt").write_text("console=PC Engine\n")
+        (self.dump / "screenshot.png").write_bytes(png(256, 242, rectangles, PCE))
+
+    def sprites(self, *sprites):
+        """(x, y, cell, attributes) each."""
+        for i, (x, y, cell, attributes) in enumerate(sprites):
+            self.sat[i * 4 : i * 4 + 4] = [y + 64, x + 32, cell * 2, attributes]
+
+    def test_background_and_border(self):
+        self.vram[0], self.vram[2] = 64, 65
+        self.scroll = (3, 2)
+        self.palette[256] = 0o007  # the border
+        self.assertEqual(
+            self.differences(
+                (0, 0, 256, 10, BLUE), (0, 234, 256, 8, BLUE),
+                (0, 10, 5, 6, RED), (253, 10, 3, 6, RED), (13, 10, 8, 6, GREEN),
+            ),
+            [],
+        )
+
+    def test_sprites(self):
+        self.vram[4 * 32 + 4] = 64  # red at (32, 32)
+        # Behind it, in front of it, and a flipped 32-wide one: cells 32 and 33 change places
+        self.sprites((24, 32, 33, 0), (36, 36, 34, 0x80), (100, 50, 33, 0x900))
+        self.assertEqual(
+            self.differences(
+                # The first sprite wins where they overlap, even where the background hides it
+                (36, 46, 16, 16, BLUE), (24, 42, 16, 16, GREEN), (32, 42, 8, 8, RED),
+                (100, 60, 16, 16, GREEN), (116, 60, 16, 16, RED),
+            ),
+            [],
+        )
+
+    def test_vertical_flip(self):
+        self.vram[36 * 64] = 0xFFFF  # a red top row
+        self.sprites((24, 32, 36, 0x9000))  # 32 high: cell 36 is the top, so it ends up last
+        self.assertEqual(self.differences((24, 73, 16, 1, RED)), [])
+
+    def test_sprite_limit(self):
+        # A 32-wide sprite counts as two of the 16
+        self.sprites((200, 0, 32, 0x100), *((i * 12, 0, 34, 0) for i in range(15)))
+        self.assertEqual(
+            self.differences(
+                *((i * 12, 10, 16, 16, BLUE) for i in range(14)),
+                (200, 10, 16, 16, RED), (216, 10, 16, 16, GREEN),
+            ),
+            [],
+        )
+
+    def test_changed_after_drawing(self):
+        self.sprites((24, 32, 32, 0))
+        self.assertEqual(self.differences((24, 42, 16, 16, RED)), [])
+        self.vram[32 * 64 + 5] = 0x7FFF
+        self.assertEqual(self.differences((24, 42, 16, 16, RED)), [(24, 47)])
+
+
+if __name__ == "__main__":
+    unittest.main()

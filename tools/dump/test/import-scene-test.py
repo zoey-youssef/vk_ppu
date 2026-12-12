@@ -1,0 +1,177 @@
+"""Tests import-scene.py on made-up dumps: python3 tools/dump/test/import-scene-test.py"""
+
+import importlib.util
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parents[1] / "import-scene.py"
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("import_scene", SCRIPT)
+tool = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tool)
+
+INFO = """console={console}
+core=a_core
+libraryVersion=v1 abc
+pin=0123456789abcdef0123456789abcdef01234567
+recording=/Users/someone/inbox/game-1.gthrec
+coreOptions=
+frame=1234
+width={width}
+height={height}
+{extra}perLine=no
+"""
+
+
+class ImportScene(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name) / "repo"
+        self.dump = Path(directory.name) / "dump"
+        self.root.mkdir()
+        self.dump.mkdir()
+
+    def write(self, console="Genesis"):
+        """Writes a good dump, each file filled with a byte of its own."""
+        if console == "Genesis":
+            sizes = {"vram.bin": 65536, "cram.bin": 128, "vsram.bin": 80, "registers.bin": 24}
+            width, height, extra = 320, 224, ""
+        else:
+            sizes = {"vram.bin": 65536, "palette.bin": 1024, "sat.bin": 512, "registers.bin": 7744}
+            width, height, extra = 256, 242, "firstLine=14\nrows=242\nrowBytes=32\n"
+        self.files = {name: bytes([i + 1]) * size for i, (name, size) in enumerate(sizes.items())}
+        for name, data in self.files.items():
+            (self.dump / name).write_bytes(data)
+        self.png = b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sII", 13, b"IHDR", width, height) + b"pixels"
+        (self.dump / "screenshot.png").write_bytes(self.png)
+        self.info = INFO.format(console=console, width=width, height=height, extra=extra)
+        (self.dump / "info.txt").write_text(self.info)
+
+    def edit(self, old, new):
+        self.assertIn(old, self.info)
+        (self.dump / "info.txt").write_text(self.info.replace(old, new))
+
+    def imports(self, scene="game_boss"):
+        return tool.import_scene(self.dump, scene, self.root)
+
+    def refuses(self, reason, scene="game_boss"):
+        before = sorted(self.root.rglob("*"))
+        with self.assertRaisesRegex(tool.Refused, reason):
+            self.imports(scene)
+        self.assertEqual(sorted(self.root.rglob("*")), before, "a refusal wrote something")
+
+    def test_layout(self):
+        for console, system in (("Genesis", "genesis"), ("PC Engine", "pce")):
+            with self.subTest(console):
+                for path in self.dump.iterdir():
+                    path.unlink()
+                self.write(console)
+                scene = f"{system}game_boss"
+                assets = self.imports(scene)
+                self.assertEqual(assets, self.root / system / scene / "assets")
+                info = self.info.replace("/Users/someone/inbox/", "")
+                self.assertEqual(
+                    {path.name: path.read_bytes() for path in assets.iterdir()},
+                    {**self.files, "info.txt": info.encode()},
+                )
+                reference = self.root / "tests" / "reference" / f"{scene}.png"
+                self.assertEqual(reference.read_bytes(), self.png)
+
+    def test_recording_paths(self):
+        for i, path in enumerate(("game-1.gthrec", "a b/game-1.gthrec/", r"C:\in\game-1.gthrec")):
+            with self.subTest(path):
+                self.write()
+                self.edit("/Users/someone/inbox/game-1.gthrec", path)
+                info = (self.imports(f"game_{i}") / "info.txt").read_text()
+                self.assertIn("\nrecording=game-1.gthrec\n", info)
+
+    def test_warnings(self):
+        self.write()
+        self.edit("perLine=no\n", "perLine=no\nwarning=first\nwarning=second\n")
+        self.refuses("warnings: first; second")
+
+    def test_info(self):
+        self.write()
+        for old, new, reason in (
+            ("=Genesis", "=Sega CD", "console 'Sega CD'"),
+            ("recording=", "rom=", "no recording"),
+            ("pin=0123456789abcdef0123456789abcdef01234567", "pin=unpinned", "pinned"),
+            ("frame=1234", "frame=", "frame isn't a number"),
+            ("width=320", "width=256", "screenshot.png is"),
+            ("coreOptions=", "coreOptions=dir=/Users/someone", "commit a path"),
+            ("perLine=no", "perLine", "key=value"),
+        ):
+            with self.subTest(new):
+                self.edit(old, new)
+                self.refuses(reason)
+
+    def test_files(self):
+        self.write("PC Engine")
+        (self.dump / "registers.bin").write_bytes(bytes(7712))
+        self.refuses("registers.bin is 7712 bytes, not 7744")
+        self.write("PC Engine")
+        (self.dump / "palette-writes.bin").write_bytes(b"")
+        self.refuses("unknown: palette-writes.bin")
+        (self.dump / "palette-writes.bin").unlink()
+        (self.dump / "sat.bin").unlink()
+        self.refuses("missing: sat.bin")
+        self.write("PC Engine")
+        (self.dump / "screenshot.png").write_bytes(b"GIF89a")
+        self.refuses("isn't a PNG")
+
+    def test_scene_ids(self):
+        self.write()
+        for scene in ("game", "Game_boss", "game-boss", "1game_boss", "game_", "../game_boss", ""):
+            with self.subTest(scene):
+                self.refuses("isn't a scene id", scene)
+
+    def test_existing_scene(self):
+        self.write()
+        self.imports()
+        self.refuses("exists already")
+        # The reference's name is shared by every system
+        for path in self.dump.iterdir():
+            path.unlink()
+        self.write("PC Engine")
+        self.refuses("exists already")
+        # The assets alone count too
+        (self.root / "tests" / "reference" / "game_boss.png").unlink()
+        self.write()
+        for name in ("palette.bin", "sat.bin"):
+            (self.dump / name).unlink()
+        self.refuses("assets exists already")
+
+    def test_command_line(self):
+        # A copy of the script imports into the directory it is copied to
+        script = self.root / "tools" / "dump" / SCRIPT.name
+        script.parent.mkdir(parents=True)
+        shutil.copy(SCRIPT, script)
+        command = [sys.executable, str(script), str(self.dump), "game_boss"]
+        result = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("info.txt", result.stderr)
+        self.write()
+        result = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(
+            result.stdout,
+            "Imported genesis/game_boss/assets and tests/reference/game_boss.png\n",
+        )
+        self.assertTrue((self.root / "genesis/game_boss/assets/vram.bin").exists())
+
+    def test_git_takes_scenes(self):
+        """.gitignore ignores *.bin, but not a scene's."""
+        for system, _ in tool.SYSTEMS.values():
+            path = f"{system}/game_boss/assets/vram.bin"
+            result = subprocess.run(["git", "check-ignore", "-q", path], cwd=tool.ROOT)
+            self.assertEqual(result.returncode, 1, f"git ignores {path}")
+
+
+if __name__ == "__main__":
+    unittest.main()

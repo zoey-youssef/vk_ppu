@@ -72,5 +72,15 @@ if python3 -I "$here/check.py" gth-genesis "$work/animated-mixed" >/dev/null 2>&
   fail "check.py gth-genesis passed a frame-30 screenshot with frame-31 memory"
 fi
 
+# check-scene.py redraws the Genesis frames exactly, and must report a frame whose memory isn't what
+# was drawn: another frame's screenshot, and the PC Engine ROM's raster split (exit 1; 2 is an error).
+redraws() {
+  status=0
+  python3 -I "$here/../check-scene.py" "$work/$1" || status=$?
+  [ $status = "$2" ] || fail "check-scene.py exited with $status, not $2, on $1"
+}
+for frame in genesis animated-30 animated-31; do redraws $frame 0; done
+for frame in animated-mixed pce; do redraws $frame 1; done
+
 [ $keep = 1 ] || rm -rf "$work"
 echo "all harness dump checks passed"

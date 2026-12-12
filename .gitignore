@@ -3,5 +3,7 @@ build/
 *.bin
 # Every game's memory dumps (<game>/assets), dumped from an emulator, which it renders
 !/*/assets/**/*.bin
+# and every scene's (<system>/<scene>/assets, from tools/dump/import-scene.py)
+!/*/*/assets/**/*.bin
 # Racket's compiled output (raco make, raco test)
 /tools/dump/**/compiled/

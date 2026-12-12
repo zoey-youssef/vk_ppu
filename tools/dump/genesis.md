@@ -60,8 +60,8 @@ Values are as the emulator stored them; unused bits aren't masked.
 The H40 address bits aren't masked either (the window and sprite table bases ignore reg 3 bit 1
 and reg 5 bit 0 in H40), so a consumer computing those addresses must mask them itself.
 
-`.gitignore` ignores `*.bin`: dumps committed under a game (GE1, U1-gen) need a
-`!/<game>/assets/**/*.bin` exception there, or they silently won't be committed.
+`.gitignore` ignores `*.bin`, except in `<game>/assets` and `<system>/<scene>/assets`: a dump
+committed anywhere else is silently left out.
 
 ## Taking a savestate
 

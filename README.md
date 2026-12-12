@@ -16,12 +16,16 @@ supports. They import what they share from `common/ppu.zgal`: showing the pictur
 
 The games' memory dumps, taken from an emulator, are in `<game>/assets` (each system's README lists its files). Each system lists its games in `<system>/games.mk` (`GAMES += ...`), which the Makefile includes, and a new game's dumps in `<game>/assets` are committed like these (`.gitignore` ignores other `.bin` files). Building needs what zgal does (the Vulkan SDK, `glslc`, GLFW, GLM and Racket 8). The tools that take new dumps are in [`tools/dump`](tools/dump/README.md).
 
+Genesis and PC Engine scenes, one frame each from the game harness, go in `<system>/<scene>/assets`
+(`genesis/`, `pce/`), with the emulator's picture in `tests/reference/<scene>.png`:
+[Importing a scene](tools/dump/README.md#importing-a-scene).
+
     make                       # builds build/smb3/smb3 and build/batman/batman
     build/smb3/smb3            # in a window (--help for the options)
     make test                  # captures frames 1 to 120 headless, with validation (incl. sync),
                                # and compares them with tests/approved
     make approve-screenshots   # accepts the last run's frames
-    make test-tools            # tests the dump tools (tools/dump, Racket)
+    make test-tools            # tests the dump tools (tools/dump, Racket and Python 3)
 
 The games also run on the web (WebGPU), from TypeScript and WGSL the same ZGAL compiles to. That
 needs Node 24 and npm as well.
