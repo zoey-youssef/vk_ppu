@@ -68,7 +68,7 @@ GENESIS_TEST = tests/genesis/genesis_planes.zgal
 $(eval $(call zgal-program,$(GENESIS_TEST),$(OUT)/genesis_planes,genesis_planes))
 $(eval $(call zgal-web-program,$(GENESIS_TEST),$(OUT)/web/genesis_planes))
 
-# And the PC Engine background test's (tests/pce/background_test.py)
+# And the PC Engine tests' (tests/pce/background_test.py and sprites_test.py)
 PCE_TEST = tests/pce/pce_background.zgal
 $(eval $(call zgal-program,$(PCE_TEST),$(OUT)/pce_background,pce_background))
 $(eval $(call zgal-web-program,$(PCE_TEST),$(OUT)/web/pce_background))
@@ -79,6 +79,7 @@ test: all $(OUT)/compare_screenshots $(OUT)/genesis_planes/genesis_planes $(OUT)
 	tests/genesis/planes_test.py $(OUT)/compare_screenshots native || status=1; \
 	tests/genesis/sprites_test.py $(OUT)/compare_screenshots native || status=1; \
 	tests/pce/background_test.py $(OUT)/compare_screenshots native || status=1; \
+	tests/pce/sprites_test.py $(OUT)/compare_screenshots native || status=1; \
 	tests/run_screenshot_tests.sh $(OUT)/compare_screenshots $(RECEIVED) $(CAPTURE_FRAMES) native $(GAMES) || status=1; \
 	exit $$status
 
@@ -88,6 +89,7 @@ test-web: web $(OUT)/compare_screenshots $(OUT)/web/genesis_planes $(OUT)/web/pc
 	tests/genesis/planes_test.py $(OUT)/compare_screenshots web || status=1; \
 	tests/genesis/sprites_test.py $(OUT)/compare_screenshots web || status=1; \
 	tests/pce/background_test.py $(OUT)/compare_screenshots web || status=1; \
+	tests/pce/sprites_test.py $(OUT)/compare_screenshots web || status=1; \
 	tests/run_screenshot_tests.sh $(OUT)/compare_screenshots $(OUT)/screenshots-web $(CAPTURE_FRAMES) web $(GAMES) || status=1; \
 	exit $$status
 

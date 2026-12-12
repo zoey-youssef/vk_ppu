@@ -130,9 +130,8 @@ def layers_off(case):
 
 def burst_mode(case):
     """Lines in burst mode, where the VDC draws nothing, and the picture: the border's colour."""
-    displayed = case.changed(FLAGS=lambda row: BACKGROUND | (0 if row < 100 else DISPLAYED))
-    flags = BACKGROUND | DISPLAYED
-    return case.changed(FLAGS=lambda row: flags | (BURST if row < 100 else 0)), displayed.draw()
+    displayed = case.changed(FLAGS=lambda row: case.field("FLAGS", row) & ~(DISPLAYED if row < 100 else 0))
+    return case.changed(FLAGS=lambda row: case.field("FLAGS", row) | (BURST if row < 100 else 0)), displayed.draw()
 
 
 def tiles_past_vram(case):

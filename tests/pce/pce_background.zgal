@@ -1,5 +1,5 @@
 ;; Draws whatever PC Engine dump is in the assets directory beside it, at a width its option gives:
-;; background_test.py's program, which puts each of its cases there in turn.
+;; background_test.py's and sprites_test.py's program, which put each of their cases there in turn.
 
 (import "../../pce/pce.zgal")
 
@@ -11,7 +11,7 @@
     (pictureWidth pictureWidth)))
 
 (main PceBackground
-  (about "Draws the PC Engine dump in assets, for tests/pce/background_test.py")
+  (about "Draws the PC Engine dump in assets, for tests/pce/background_test.py and sprites_test.py")
   (option pictureWidth "--width" "the picture's width by dot clock: 256, 352 (341 in Mesen) or 512"
           #:default 256)
   (capture captured))

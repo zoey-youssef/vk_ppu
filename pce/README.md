@@ -72,10 +72,14 @@ The emulator isn't exact, and this follows it, not the hardware, where they diff
 
 ## Tests
 
-`make test` and `make test-web` check the pictures in two ways, both exact:
+`make test` and `make test-web` check every pixel of the pictures, against the emulator and a redraw
+on the CPU:
 
 - Each scene's frame 1 against the emulator's picture (`tests/reference/<scene>.png`).
 - `tests/pce/background_test.py` draws the scenes without their sprites, and random memory under each
   tile map size, with scrolls that change every line, lines with layers off, and several display
   widths, and compares each with `tools/dump/check-scene.py`'s redraw on the CPU. The expected and
   received pictures are in `build/screenshots/pce_background` (`build/screenshots-web` for the web).
+- `tests/pce/sprites_test.py` does the same for made-up sprite tables: every size and flip, priorities,
+  the display's edges, a line's limit, all 64 sprites, cells past VRAM, lines with layers off, and
+  other display widths.
