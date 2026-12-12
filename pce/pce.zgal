@@ -110,23 +110,27 @@
                 (bitor value (shl (shr entry 12) 4)))))))
 
   (compute
-   (let* ([x globalInvocationId.x]
-          [y globalInvocationId.y]
-          [state (at registers.lines y)]
-          [width (* (+ (bitand state.horizontalDisplay #x7F) 1) 8)]
-          ;; A display narrower than the picture is centred in it
-          [pictureWidth (uint (.x (image-size picture)))]
-          [left (if (< width pictureWidth) (/ (- pictureWidth width) 2) (uint 0))]
-          [displayed (and (= (bitand state.flags (bitor lineDisplayed lineBurst)) lineDisplayed)
-                          (>= x left)
-                          (< (- x left) width))]
-          [index (cond [(not displayed) (uint borderColor)]
-                       [(not= (bitand state.flags lineBackground) 0)
-                        (backgroundPixel state.memoryWidth (+ (- x left) state.scrollX) state.scrollY)]
-                       ;; Behind sprites alone is the border's colour; with both off, colour 0
-                       [(not= (bitand state.flags lineSprites) 0) (uint borderColor)]
-                       [else (uint 0)])])
-     (store! picture (ivec2 globalInvocationId.xy) (vceColor (at palette.colors index))))))
+   ;; The dispatch is rounded up to whole workgroups: past the picture there's no pixel to store and
+   ;; no line in registers to read
+   (let* ([size (image-size picture)])
+     (when (all (lessThan (ivec2 globalInvocationId.xy) size))
+       (let* ([x globalInvocationId.x]
+              [y globalInvocationId.y]
+              [state (at registers.lines y)]
+              [width (* (+ (bitand state.horizontalDisplay #x7F) 1) 8)]
+              ;; A display narrower than the picture is centred in it
+              [pictureWidth (uint size.x)]
+              [left (if (< width pictureWidth) (/ (- pictureWidth width) 2) (uint 0))]
+              [displayed (and (= (bitand state.flags (bitor lineDisplayed lineBurst)) lineDisplayed)
+                              (>= x left)
+                              (< (- x left) width))]
+              [index (cond [(not displayed) (uint borderColor)]
+                           [(not= (bitand state.flags lineBackground) 0)
+                            (backgroundPixel state.memoryWidth (+ (- x left) state.scrollX) state.scrollY)]
+                           ;; Behind sprites alone is the border's colour; with both off, colour 0
+                           [(not= (bitand state.flags lineSprites) 0) (uint borderColor)]
+                           [else (uint 0)])])
+         (store! picture (ivec2 globalInvocationId.xy) (vceColor (at palette.colors index))))))))
 
 ;; Draws a scene from the files of its assets. The scene gives the picture's width, as images are
 ;; sized before the registers are read: the dump's, which its dot clock sets (256 at 5.37 MHz). The
