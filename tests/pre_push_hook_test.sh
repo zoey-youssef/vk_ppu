@@ -3,20 +3,22 @@
 # scratch repo whose Makefile stands in for the real targets, with a stub vulkaninfo first on PATH.
 # zgal's scripts are the real ones, from external/zgal (which has their own tests). Run via
 # `make test-scripts`. Prints "PASS <case>" or "FAIL <case>" (with the reason) per case; exits 1 if
-# any case fails. Each run's scratch files stay in build/hook-test.*, until make clean.
+# any case fails. It deletes nothing: its scratch files (about 1 MB) stay in the system's temporary
+# directory, for the system to clear.
 #
 # shellcheck disable=SC2319 # result takes the status of the && chain of checks before it
 set -u
 
 src=$(cd "$(dirname "$0")/.." && pwd)
-mkdir -p "$src/build"
-tmp=$(mktemp -d "$src/build/hook-test.XXXXXX") || exit 1
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/ppu-hook-test.XXXXXX") || exit 1
 failures=0
 
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com
 export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
-export GIT_CONFIG_NOSYSTEM=1 HOME=$tmp/home
-mkdir -p "$HOME"
+# No git config but the test's own
+export GIT_CONFIG_NOSYSTEM=1 HOME=$tmp/home XDG_CONFIG_HOME=$tmp/home/.config
+export GIT_CONFIG_GLOBAL=$HOME/.gitconfig
+mkdir -p "$XDG_CONFIG_HOME"
 # Submodules from local paths, which git refuses by default
 git config --global protocol.file.allow always
 export ZGAL_GPU_LOCK=$tmp/gpu.lock
@@ -242,18 +244,38 @@ git -C "$repo" config core.hooksPath "$src/tools/git-hooks"
 [ $status -ne 0 ] && [ -z "$(remote_sha no-detect)" ] && [ -z "$(recorded)" ] && has "couldn't look for a GPU"
 result failed-detection-blocks-the-push $?
 
-# A push waits while another run holds the GPU lock (the holder writes the file once it has it)
+# A push waits while another run holds the GPU lock: the holder keeps it until the push says it's
+# waiting (or has ended, or a minute has passed)
 export ZGAL_GPU_LOCK=$tmp/held.lock
-"$src/external/zgal/tools/gpu-lock.sh" sleep 3 &
+mkfifo "$tmp/release"
+# until_true <command>...: waits for the command to succeed, for up to a minute
+until_true() {
+    local tries=0
+    until "$@"; do
+        [ $tries -lt 600 ] || return 1
+        sleep 0.1
+        tries=$((tries + 1))
+    done
+}
+# fd 8, open for both, keeps opening and writing the fifo from blocking, whatever the holder does
+exec 8<> "$tmp/release"
+# shellcheck disable=SC2016 # $1 is the inner shell's
+"$src/external/zgal/tools/gpu-lock.sh" sh -c 'read -r _ < "$1"' sh "$tmp/release" &
 holder=$!
-tries=0
-while [ ! -s "$ZGAL_GPU_LOCK" ] && [ $tries -lt 100 ]; do
-    sleep 0.1
-    tries=$((tries + 1))
-done
-push "$(fresh good):refs/heads/waited"
+until_true test -s "$ZGAL_GPU_LOCK" # written once the lock is held
+c=$(fresh good)
+export RECORD=$tmp/record.waited
+git -C "$repo" push -q origin "$c:refs/heads/waited" > "$tmp/waited.log" 2>&1 &
+pushing=$!
+waiting_or_ended() { grep -q 'Waiting for the GPU lock' "$tmp/waited.log" || ! kill -0 $pushing 2>/dev/null; }
+until_true waiting_or_ended
+before=$(recorded)
+echo release >&8
 wait $holder
-[ $status -eq 0 ] && [ -n "$(recorded)" ] && has 'Waiting for the GPU lock'
+wait $pushing
+status=$?
+out=$(cat "$tmp/waited.log")
+[ $status -eq 0 ] && [ -z "$before" ] && [ -n "$(recorded)" ] && has 'Waiting for the GPU lock'
 result push-waits-for-the-gpu-lock $?
 
 [ $failures -eq 0 ]
