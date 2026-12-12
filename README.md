@@ -46,7 +46,8 @@ A game can also be checked against the emulator its dumps came from: when
 `tests/reference/<game>.png` (the emulator's picture of the dumped moment) exists, `make test` and
 `make test-web` also compare frame 1 with it. The comparison is pixel-exact unless
 `tests/reference/<game>.tolerance` gives the largest channel difference allowed (an integer from 0
-to 255). A mismatch fails the test and writes the difference to
+to 255). Pixels that are white in `tests/reference/<game>.mask.png`, if it exists, aren't compared:
+it marks what a renderer doesn't draw yet. A mismatch fails the test and writes the difference to
 `build/screenshots/<game>/reference/1.png.diff.png` (`build/screenshots-web` for the web), which
 `make approve-screenshots` leaves alone. Games without a reference (the NES games) skip the check.
 
