@@ -8,7 +8,9 @@
   (run PceGraph
     (headless headless)
     (capture capture)
-    (pictureWidth pictureWidth)))
+    (pictureWidth pictureWidth)
+    (animated #f)
+    (gameFrame 1)))
 
 (main PceBackground
   (about "Draws the PC Engine dump in assets, for tests/pce/background_test.py and sprites_test.py")

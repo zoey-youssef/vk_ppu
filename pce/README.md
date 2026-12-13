@@ -14,19 +14,63 @@ It takes two compute passes, neither with shared memory:
    in front.
 
 Both use their line's row of `registers.bin`, which holds the scroll and the settings the line was
-drawn with.
+drawn with. An animated scene has a pass before these, `Animate`, which writes the game frame's memory
+([Animation](#animation)).
 
 The reference for how the hardware behaves is Beetle PCE Fast, whose pictures the scenes must match.
 Its colours are already sRGB, so they're stored in the picture as they are.
 
 ## Scenes
 
-Listed in `pce/games.mk`. A scene is one frame of a game, so it doesn't move. Its program,
-`pce/<scene>/<scene>.zgal`, runs `PceGraph` at its picture's width, on the dumps in
-`pce/<scene>/assets`.
+Listed in `pce/games.mk`. A scene is a frame of a game, whose dump is in `pce/<scene>/assets`, and the
+119 frames after it, in `assets/animation`. Its program, `pce/<scene>/<scene>.zgal`, runs the `Gunhed`
+app of `pce/gunhed.zgal`: `PceGraph` at the picture's width, and the game's clock. After the last frame
+it starts again from the first, with a visible jump.
 
 - `gunhed_fortress`, `gunhed_towers`: Gunhed's levels, whose scenery is the background.
-- `gunhed_boss`: a Gunhed boss. It's made of sprites over an empty background.
+- `gunhed_boss`: a Gunhed boss. It's made of sprites over a background of stars.
+
+## Animation
+
+All three scenes are animated from dumps of the game's own frames, none by hand. Between frames Gunhed
+scrolls the background, moves its sprites, cycles a few colours, and redraws tiles and parts of the
+tile map. The dumps hold all of it, so every frame can be checked against the emulator's picture: all
+360 match it exactly.
+
+| Scene | What changes |
+|---|---|
+| `gunhed_fortress` | The scroll, the sprites, three background colours, the score's tiles and rows of the level |
+| `gunhed_towers` | The scroll, the sprites, three background and three sprite colours, the score's tiles and rows of the level |
+| `gunhed_boss` | The horizontal scroll, the sprites and three sprite colours |
+
+`assets/animation` holds only what changes from frame to frame, in little-endian files that the shader
+reads as they are:
+
+| File | Contents |
+|---|---|
+| `blocks.bin` | The number of frames and of changing blocks of 32 bytes (32 bits each), then the blocks' numbers (2096 of 16 bits, of which the first ones are used). Blocks 0 to 2047 are VRAM's, 2048 to 2079 the palette's and 2080 to 2095 the SAT's |
+| `contents.bin` | Every different 32 bytes that those blocks hold |
+| `picks.bin` | For each frame, which of `contents.bin` each changing block holds (16 bits each) |
+| `frames.bin` | For each frame, the scroll registers BXR and BYR (16 bits each), from which every line's scroll follows |
+| `info.txt` | The recording, its frames, and which frames (from 1) differ from the emulator's picture, as `frame:pixels` (none do) |
+
+`Animate` writes all of a frame's blocks and every line's scroll, so no frame depends on the one drawn
+before. Changes to other registers, or to the scroll partway down the picture, aren't supported, as no
+scene needs them.
+
+Gunhed writes some of the score's tiles while the picture is drawn, so in 5 of the 360 frames the memory
+at the frame's end isn't what its picture was drawn with. The import undoes the writes that came too
+late.
+
+To animate a scene, [import it](../tools/dump/README.md#importing-a-scene), then dump its frame again and
+the ones after it, outside this repository, each into a directory named by its number, and import those:
+
+```sh
+for f in $(seq 6375 6494); do gth dump DATA_DIR RECORDING --frame $f --out DUMPS_DIR/$f; done
+tools/animation/import-animation.py gunhed_fortress DUMPS_DIR
+```
+
+The files grow with the number of frames: 120 take 69 to 77 KB, most of it the SAT.
 
 ## Supported
 
@@ -83,3 +127,7 @@ on the CPU:
 - `tests/pce/sprites_test.py` does the same for made-up sprite tables: every size and flip, priorities,
   the display's edges, a line's limit, all 64 sprites, cells past VRAM, lines with layers off, and
   other display widths.
+- `tests/pce/animation_test.py` draws frames of each scene's animation, some after it starts again, and
+  compares each with the same redraw of the memory that `assets/animation` holds for it.
+
+`make test-tools` tests `import-animation.py` on made-up dumps.

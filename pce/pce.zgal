@@ -6,7 +6,8 @@
 ;;
 ;; Two passes: SelectLineSprites picks each line's sprites from the sprite table, and Vdc draws the
 ;; picture. Each of Vdc's invocations draws one pixel on its own, without shared memory, from the
-;; registers its line was drawn with.
+;; registers its line was drawn with. Before them, an animated scene's Animate puts the game frame's
+;; memory in place.
 
 ;; What every system's PPU shares: Show and rgb565Color
 (import "../common/ppu.zgal")
@@ -221,27 +222,107 @@
                        [else (uint 0)])])
      (store! picture (ivec2 globalInvocationId.xy) (vceColor (at palette.colors index))))))
 
+;; An animation (assets/animation, from tools/animation/import-animation.py): what changes in the
+;; memories over a run of the game's frames. Blocks of 32 bytes are numbered through VRAM, then the
+;; palette, then the SAT: 2096 in all.
+(define paletteBlocks 2048) ; The palette's first block: VRAM has 2048
+(define satBlocks 2080)     ; The SAT's: the palette has 32, and the SAT 16
+
+;; How many frames it has, and which blocks change
+(struct AnimationBlocks
+  (frameCount uint)
+  (blockCount uint)
+  (blocks (array uint16 2096))) ; The first blockCount, in order
+;; A frame's scroll, the only registers that change
+(struct AnimationFrame
+  (scrollX uint16)  ; BXR
+  (scrollY uint16)) ; BYR
+;; A block: a background tile, a quarter of a sprite cell, 16 colours, 4 sprites of the SAT
+(struct MemoryBlock
+  (words (array uint16 16)))
+
+;; Writes a game frame's memory: the scroll into each line's registers, and every block that the
+;; animation changes, so a frame doesn't depend on which one was drawn before it. One invocation a
+;; block, the first 242 of which also write a line each.
+(compute-material Animate
+  (workgroup 64)
+  (bindings
+   (vram (buffer Vram))
+   (palette (buffer Palette))
+   (sat (buffer Sat))
+   (registers (buffer Registers))
+   (frames (buffer-array AnimationFrame))
+   (changing (buffer AnimationBlocks))
+   (contents (buffer-array MemoryBlock)) ; All that the changing blocks hold over the animation
+   (picks (buffer-array uint16)))        ; Which of contents each one holds, a row of blocks a frame
+  (push (gameFrame uint))                ; From 1, the scene's own frame. After the last, it starts again.
+  (compute
+   (let* ([i globalInvocationId.x]
+          [frame (remainder (- (max gameFrame 1) 1) changing.frameCount)])
+     (when (< i 242)
+       (let* ([x (uint (.scrollX (at frames frame)))]
+              [y (uint (.scrollY (at frames frame)))]
+              [state (at registers.lines i)]
+              [displayed (not= (bitand state.flags lineDisplayed) 0)])
+         (write! (.scrollXWritten (at registers.lines i)) (uint16 x))
+         (write! (.scrollYWritten (at registers.lines i)) (uint16 y))
+         (write! (.scrollX (at registers.lines i)) (uint16 x))
+         ;; The VDC counts the background's rows from BYR, in 9 bits
+         (write! (.scrollY (at registers.lines i))
+                 (uint16 (if displayed (bitand (+ y state.line) #x1FF) y)))))
+     ;; The dispatch has room for more blocks than most animations change
+     (when (< i changing.blockCount)
+       (let* ([block (uint (at changing.blocks i))]
+              [pick (at picks (+ (* frame changing.blockCount) i))])
+         (cond
+           [(< block paletteBlocks)
+            (for ([n (range (uint 0) 16)])
+              (write! (at vram.words (+ (* block 16) n)) (uint16 (at (.words (at contents pick)) n))))]
+           [(< block satBlocks)
+            (for ([n (range (uint 0) 16)])
+              (write! (at palette.colors (+ (* (- block paletteBlocks) 16) n))
+                      (uint16 (at (.words (at contents pick)) n))))]
+           [else
+            (for ([n (range (uint 0) 4)])
+              (write! (at sat.sprites (+ (* (- block satBlocks) 4) n))
+                      (Sprite (uint16 (at (.words (at contents pick)) (* n 4)))
+                              (uint16 (at (.words (at contents pick)) (+ (* n 4) 1)))
+                              (uint16 (at (.words (at contents pick)) (+ (* n 4) 2)))
+                              (uint16 (at (.words (at contents pick)) (+ (* n 4) 3))))))]))))))
+
 ;; Draws a scene from the files of its assets. The scene gives the picture's width, as images are
 ;; sized before the registers are read: the dump's, which its dot clock sets (256 at 5.37 MHz). The
-;; height is always Registers' 242 lines.
+;; height is always Registers' 242 lines. An animated scene also has the files of assets/animation,
+;; and changes the memory in place each frame.
 (graph PceGraph
   (parameter headless bool)
   (parameter capture bool)
   (parameter pictureWidth uint)
+  (parameter animated bool)
+  (input gameFrame (per-frame uint))
   (buffer-file vram Vram "vram.bin")
   (buffer-file palette Palette "palette.bin")
   (buffer-file sat Sat "sat.bin")
   (buffer-file registers Registers "registers.bin")
+  (buffer-file frames AnimationFrame "animation/frames.bin" #:when animated)
+  (buffer-file changing AnimationBlocks "animation/blocks.bin" #:when animated)
+  (buffer-file contents MemoryBlock "animation/contents.bin" #:when animated)
+  (buffer-file picks uint16 "animation/picks.bin" #:when animated)
   (buffer lines LineSprites 242 #:frames per-frame)
   (image picture rgba8 (fixed pictureWidth 242) #:frames per-frame)
   (sampler nearest #:filter nearest)
   ;; Shown in a window; headless, the capture reads the picture
   (target screen (surface #:depth none) #:when (not headless))
 
+  ;; As many invocations as there are blocks, as the graph can't count a file's elements: Animate
+  ;; skips the rest
+  (material animating Animate vram palette sat registers frames changing contents picks
+            #:push ((gameFrame gameFrame)) #:invocations (2096) #:when animated)
   (material selecting SelectLineSprites sat registers lines #:invocations (242))
   (material vdc Vdc vram palette registers lines picture #:invocations (pictureWidth 242))
   (material showing Show picture (pictureSampler nearest) #:when (not headless))
 
+  (dispatch animate animating #:when animated)
   (dispatch selectSprites selecting)
   (dispatch render vdc)
   (draw show screen showing 3 #:when (not headless))

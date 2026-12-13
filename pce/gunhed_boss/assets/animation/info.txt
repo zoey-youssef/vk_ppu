@@ -1,0 +1,3 @@
+recording=gunhed-20261206T003216Z-8064-0006.gthrec
+frames=17625-17744
+differentPixels=
