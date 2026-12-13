@@ -72,7 +72,7 @@ the ones after it, outside this repository, each into a directory named by its n
 
 ```sh
 for f in $(seq 1125 1244); do gth dump DATA_DIR RECORDING --frame $f --out DUMPS_DIR/$f; done
-tools/genesis/import-animation.py truxton_fortress DUMPS_DIR
+tools/animation/import-animation.py truxton_fortress DUMPS_DIR
 ```
 
 The files grow with the number of frames: 120 take 50 to 115 KB.

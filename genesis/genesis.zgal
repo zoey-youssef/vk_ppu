@@ -267,8 +267,8 @@
           [color (bitor (shl (at cram.bytes (* index 2)) 8) (at cram.bytes (+ (* index 2) 1)))])
      (store! picture (ivec2 globalInvocationId.xy) (cramColor color)))))
 
-;; An animation (assets/animation, from tools/genesis/import-animation.py): what changes in the VDP's
-;; memory over a run of the game's frames. CRAM doesn't.
+;; An animation (assets/animation, from tools/animation/import-animation.py): what changes in the
+;; VDP's memory over a run of the game's frames. CRAM doesn't.
 
 ;; How many frames it has, and which blocks of 32 bytes of VRAM change
 (struct AnimationBlocks

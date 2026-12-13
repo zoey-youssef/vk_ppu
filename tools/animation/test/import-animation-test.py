@@ -1,4 +1,4 @@
-"""Tests import-animation.py on made-up dumps: python3 tools/genesis/test/import-animation-test.py"""
+"""Tests import-animation.py on made-up dumps: python3 tools/animation/test/import-animation-test.py"""
 
 import importlib.util
 import struct
@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 from png import write_png
 
 spec = importlib.util.spec_from_file_location(
-    "import_animation", ROOT / "tools" / "genesis" / "import-animation.py"
+    "import_animation", ROOT / "tools" / "animation" / "import-animation.py"
 )
 tool = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tool)
@@ -24,20 +24,22 @@ spec.loader.exec_module(tool)
 tool.ProcessPoolExecutor = ThreadPoolExecutor
 
 FIRST = 100
-WIDTH, HEIGHT = 256, 224
+WIDTH = 256  # Of both systems' pictures
+HEIGHT = 224
+PCE_HEIGHT = 242
 PLANE_B, SPRITES, SCROLLS = 0x2000, 0x3000, 0x3800
 INFO = """formatVersion=1
-console=Genesis
+console={console}
 pin=0123456789abcdef0123456789abcdef01234567
 recording=/Users/someone/inbox/game-1.gthrec
 frame={frame}
 width=256
-height=224
-"""
+height={height}
+{more}"""
 
 
 def tile(colour):
-    """A tile of one colour."""
+    """A Genesis tile of one colour."""
     return bytes([colour << 4 | colour]) * 32
 
 
@@ -55,34 +57,75 @@ def memory():
     return {"vram.bin": vram, "cram.bin": cram, "vsram.bin": bytearray(80), "registers.bin": registers}
 
 
+def words(*values):
+    return struct.pack(f"<{len(values)}H", *values)
+
+
+def pce_tile(colour):
+    """A PC Engine tile of one colour: its bit planes 0 and 1, then 2 and 3."""
+    planes = [0xFF if colour >> n & 1 else 0 for n in range(4)]
+    return bytes(planes[:2] * 8 + planes[2:] * 8)
+
+
+def pce_memory(scroll_x=0, scroll_y=0):
+    """A PC Engine frame: the display is 224 lines, from the picture's line 14. The background shows
+    tile 0x100 in its second row and 0x101 in its fourth, over tile 0x110, which is empty. One sprite
+    of a colour, at (40, 100)."""
+    vram = bytearray(65536)
+    for row in range(32):
+        tile_number = {1: 0x100, 3: 0x101}.get(row, 0x110)
+        vram[row * 64 : (row + 1) * 64] = words(*[tile_number] * 32)
+    vram[0x100 * 32 : 0x102 * 32] = pce_tile(1) + pce_tile(2)
+    vram[0x80 * 128 : 0x80 * 128 + 32] = words(*[0xFFFF] * 16)
+    sat = bytearray(512)
+    sat[:8] = words(100 + 64, 40 + 32, 0x80 << 1, 0x80)
+    rows = []
+    for row in range(PCE_HEIGHT):
+        displayed = 14 <= row < 238
+        line = row - 14 if displayed else 0
+        drawn_y = (scroll_y + line) & 0x1FF if displayed else scroll_y
+        fields = [0xC8, 0, scroll_x, scroll_y, 0, 0, 31, 0, 0, 0]
+        rows.append(words(*fields, scroll_x, drawn_y, 3 | displayed << 3, line, 0, 0))
+    palette = bytearray(words(*range(512)))
+    return {"vram.bin": vram, "palette.bin": palette, "sat.bin": sat, "registers.bin": b"".join(rows)}
+
+
 def copy(files):
     return {name: bytearray(data) for name, data in files.items()}
 
 
-def draw(files):
-    return tool.check_scene.genesis({name: bytes(data) for name, data in files.items()}, WIDTH, HEIGHT)
-
-
-def unpack(out, index):
-    """(VRAM's changing blocks by number, registers, scrolls) of a frame, from the files written."""
+def unpack(out, index, total=2048, size=28):
+    """(changing blocks by number, its row of frames.bin) of a frame, from the files written. `total`
+    is how many blocks the system has, and `size` the bytes of a row."""
     blocks = (out / "blocks.bin").read_bytes()
-    assert len(blocks) == 8 + 2 * 2048
+    assert len(blocks) == 8 + 2 * total
     frames, count = struct.unpack_from("<2I", blocks)
     numbers = struct.unpack_from(f"<{count}H", blocks, 8)
     contents = (out / "contents.bin").read_bytes()
     picks = struct.unpack(f"<{frames * count}H", (out / "picks.bin").read_bytes())
     row = picks[index * count : (index + 1) * count]
-    frame = (out / "frames.bin").read_bytes()[index * 28 : (index + 1) * 28]
-    return {n: contents[p * 32 : p * 32 + 32] for n, p in zip(numbers, row)}, frame[:24], frame[24:]
+    frame = (out / "frames.bin").read_bytes()[index * size : (index + 1) * size]
+    return {n: contents[p * 32 : p * 32 + 32] for n, p in zip(numbers, row)}, frame
 
 
-class ImportAnimation(unittest.TestCase):
+class Case(unittest.TestCase):
+    """A scene and its dumps, which a test writes and imports."""
+
+    console, directory, height, more = "Genesis", "genesis", HEIGHT, ""
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root, self.dumps = Path(directory.name) / "repo", Path(directory.name) / "dumps"
-        self.assets = self.root / "genesis" / "game_boss" / "assets"
+        self.assets = self.root / self.directory / "game_boss" / "assets"
         self.out = self.assets / "animation"
+
+    def draw(self, files):
+        system = tool.SYSTEMS[self.console]
+        return system.draw({name: bytes(data) for name, data in files.items()}, WIDTH, self.height)
+
+    def info(self, frame):
+        return INFO.format(frame=frame, console=self.console, height=self.height, more=self.more)
 
     def write(self, frames, pictures=None):
         """Writes the dumps of `frames`, with the pictures of other memory where `pictures` (by
@@ -92,13 +135,13 @@ class ImportAnimation(unittest.TestCase):
             dump.mkdir(parents=True, exist_ok=True)
             for name, data in files.items():
                 (dump / name).write_bytes(data)
-            (dump / "info.txt").write_text(INFO.format(frame=FIRST + i))
-            rows = (pictures or {}).get(i) or draw(files)
-            write_png(dump / "screenshot.png", WIDTH, HEIGHT, rows)
+            (dump / "info.txt").write_text(self.info(FIRST + i))
+            rows = (pictures or {}).get(i) or self.draw(files)
+            write_png(dump / "screenshot.png", WIDTH, self.height, rows)
         self.assets.mkdir(parents=True, exist_ok=True)
         for name, data in frames[0].items():
             (self.assets / name).write_bytes(data)
-        info = INFO.format(frame=FIRST).replace("/Users/someone/inbox/", "")
+        info = self.info(FIRST).replace("/Users/someone/inbox/", "")
         (self.assets / "info.txt").write_text(info)
 
     def imports(self):
@@ -109,6 +152,8 @@ class ImportAnimation(unittest.TestCase):
             self.imports()
         self.assertFalse(self.out.exists(), "a refusal wrote something")
 
+
+class ImportGenesis(Case):
     def test_holds_what_changes(self):
         first, second, third = memory(), memory(), memory()
         second["vram.bin"][0x401 * 32 : 0x402 * 32] = tile(5)
@@ -118,11 +163,10 @@ class ImportAnimation(unittest.TestCase):
         _, size, count, differing = self.imports()
         self.assertEqual((count, differing), (3, []))
         for i, files in enumerate((first, second, third)):
-            blocks, registers, scrolls = unpack(self.out, i)
+            blocks, frame = unpack(self.out, i)
             # Only the tile that changes is stored, in every frame
             self.assertEqual(blocks, {0x401: bytes(files["vram.bin"][0x401 * 32 : 0x402 * 32])})
-            self.assertEqual(registers, files["registers.bin"])
-            self.assertEqual(scrolls, files["vsram.bin"][:4])
+            self.assertEqual(frame, files["registers.bin"] + files["vsram.bin"][:4])
         # Two contents: the third frame's is the first's
         self.assertEqual((self.out / "contents.bin").stat().st_size, 64)
         self.assertEqual(size, sum(path.stat().st_size for path in self.out.glob("*.bin")))
@@ -137,7 +181,7 @@ class ImportAnimation(unittest.TestCase):
         second["vram.bin"][0x401 * 32 : 0x403 * 32] = tile(5) + tile(6)
         drawn = copy(second)
         drawn["vram.bin"][0x402 * 32 : 0x403 * 32] = tile(2)
-        self.write([first, second, second], {1: draw(drawn)})
+        self.write([first, second, second], {1: self.draw(drawn)})
         self.assertEqual(self.imports()[3], [])
         self.assertEqual(unpack(self.out, 1)[0], {0x401: tile(5), 0x402: tile(2)})
         self.assertEqual(unpack(self.out, 2)[0], {0x401: tile(5), 0x402: tile(6)})
@@ -148,7 +192,7 @@ class ImportAnimation(unittest.TestCase):
         second["vram.bin"][0x401 * 32 : 0x402 * 32] = tile(5)
         drawn = copy(second)
         drawn["vram.bin"][0x401 * 32 : 0x401 * 32 + 12] = tile(1)[:12]
-        self.write([first, second], {1: draw(drawn)})
+        self.write([first, second], {1: self.draw(drawn)})
         self.assertEqual(self.imports()[3], [])
         self.assertEqual(unpack(self.out, 1)[0], {0x401: tile(1)[:12] + tile(5)[12:]})
 
@@ -156,7 +200,7 @@ class ImportAnimation(unittest.TestCase):
         first, second = memory(), memory()
         second["registers.bin"][7] = 3
         second["registers.bin"][20] = 9  # A DMA register, which no picture shows
-        self.write([first, second], {1: draw(first)})
+        self.write([first, second], {1: self.draw(first)})
         self.assertEqual(self.imports()[3], [])
         registers = unpack(self.out, 1)[1]
         self.assertEqual((registers[7], registers[20]), (0, 9))
@@ -165,7 +209,7 @@ class ImportAnimation(unittest.TestCase):
         """The backdrop changes at line 200, which one set of registers can't show."""
         first, second = memory(), memory()
         second["registers.bin"][7] = 3
-        self.write([first, second], {1: draw(first)[:200] + draw(second)[200:]})
+        self.write([first, second], {1: self.draw(first)[:200] + self.draw(second)[200:]})
         self.assertEqual(self.imports()[3], [f"2:{24 * WIDTH}"])
         self.assertIn(f"differentPixels=2:{24 * WIDTH}\n", (self.out / "info.txt").read_text())
 
@@ -209,7 +253,7 @@ class ImportAnimation(unittest.TestCase):
         """import-scene.py's own refusal, reported without a traceback."""
         self.write([memory(), memory()])
         (self.dumps / str(FIRST + 1) / "info.txt").write_text("not a key and a value\n")
-        script = ROOT / "tools" / "genesis" / "import-animation.py"
+        script = ROOT / "tools" / "animation" / "import-animation.py"
         ran = subprocess.run(
             [sys.executable, script, "game_boss", self.dumps], cwd=self.root, capture_output=True, text=True
         )
@@ -229,6 +273,66 @@ class ImportAnimation(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exists"):
             self.imports()
         self.assertEqual({path: path.read_bytes() for path in self.out.iterdir()}, before)
+
+
+class ImportPcEngine(Case):
+    console, directory, height = "PC Engine", "pce", PCE_HEIGHT
+    more = "rows=242\nrowBytes=32\n"
+
+    def unpack(self, index):
+        return unpack(self.out, index, 2048 + 32 + 16, 4)
+
+    def test_holds_what_changes(self):
+        """A tile, a colour and the sprite, which are blocks of VRAM, the palette and the SAT, and the
+        scroll, past the end of the lines' 9 bits."""
+        first, second, third = pce_memory(), pce_memory(7, 500), pce_memory()
+        second["vram.bin"][0x100 * 32 : 0x101 * 32] = pce_tile(5)
+        second["palette.bin"][258 * 2 : 259 * 2] = words(0x1C0)
+        third["sat.bin"][:2] = words(101 + 64)
+        self.write([first, second, third])
+        self.assertEqual(self.imports()[2:], (3, []))
+        for i, files in enumerate((first, second, third)):
+            blocks, frame = self.unpack(i)
+            expected = {
+                0x100: files["vram.bin"][0x100 * 32 : 0x101 * 32],
+                2048 + 16: files["palette.bin"][256 * 2 : 272 * 2],
+                2080: files["sat.bin"][:32],
+            }
+            self.assertEqual(blocks, {at: bytes(data) for at, data in expected.items()})
+            self.assertEqual(frame, words(7, 500) if i == 1 else words(0, 0))
+
+    def test_undoes_a_late_tile(self):
+        """Both tiles are written, but when tile 0x100's first three rows were already drawn."""
+        first, second = pce_memory(), pce_memory()
+        second["vram.bin"][0x100 * 32 : 0x102 * 32] = pce_tile(2) + pce_tile(1)
+        drawn = copy(second)
+        drawn["vram.bin"][0x100 * 32 : 0x100 * 32 + 6] = pce_tile(1)[:6]
+        self.write([first, second], {1: self.draw(drawn)})
+        self.assertEqual(self.imports()[3], [])
+        self.assertEqual(
+            self.unpack(1)[0], {0x100: pce_tile(1)[:6] + pce_tile(2)[6:], 0x101: pce_tile(1)}
+        )
+
+    def test_counts_what_still_differs(self):
+        """A colour changes at the picture's line 110, under the sprite, which VRAM can't show."""
+        first, second = pce_memory(), pce_memory()
+        second["palette.bin"][259 * 2 : 260 * 2] = words(0x1C0)
+        second["palette.bin"][257 * 2 : 258 * 2] = words(0x1C0)
+        self.write([first, second], {1: self.draw(first)[:120] + self.draw(second)[120:]})
+        self.assertEqual(self.imports()[3], [f"2:{6 * 16}"])
+
+    def test_refuses_other_registers(self):
+        second = pce_memory()
+        second["registers.bin"] = bytearray(second["registers.bin"])
+        second["registers.bin"][100 * 32 + 2] = 1
+        self.write([pce_memory(), second])
+        self.refuses("registers other than the scroll change")
+
+    def test_refuses_a_missing_row(self):
+        second = pce_memory()
+        self.write([pce_memory(), second])
+        (self.dumps / str(FIRST + 1) / "registers.bin").write_bytes(second["registers.bin"][32:])
+        self.refuses("registers.bin isn't 7744 bytes")
 
 
 if __name__ == "__main__":
