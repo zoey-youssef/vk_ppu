@@ -74,10 +74,9 @@
    (clock float 0.0))
   (on (frame elapsed)
     (let* ([clock (+ state.clock elapsed)])
-      (if (< clock gameFrameLength)
-          (with state #:clock clock)
-          ;; At most a game frame each frame drawn
-          (with state #:gameFrame (+ state.gameFrame 1) #:clock (min (- clock gameFrameLength) gameFrameLength)))))
+      (with state
+            #:gameFrame (if (gameFrameDue clock) (+ state.gameFrame 1) state.gameFrame)
+            #:clock (clockAfterFrame clock))))
   (run BatmanGraph
     (headless headless)
     (capture capture)

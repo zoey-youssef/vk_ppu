@@ -76,16 +76,15 @@
    (darkening bool #t))
   (on (frame elapsed)
     (let* ([clock (+ state.clock elapsed)])
-      (if (< clock gameFrameLength)
-          (with state #:clock clock)
+      (if (not (gameFrameDue clock))
+          (with state #:clock (clockAfterFrame clock))
           (let* ([frame (+ state.gameFrame 1)]
                  [cycle (= (remainder frame 4) 0)]
                  [turning (and cycle (or (= state.cycledColor #x37) (= state.cycledColor #x07)))]
                  [darkening (if turning (not state.darkening) state.darkening)])
             (with state
                   #:gameFrame frame
-                  ;; At most a game frame each frame drawn
-                  #:clock (min (- clock gameFrameLength) gameFrameLength)
+                  #:clock (clockAfterFrame clock)
                   #:darkening darkening
                   #:cycledColor (cond [(not cycle) state.cycledColor]
                                       [darkening (- state.cycledColor #x10)]

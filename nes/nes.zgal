@@ -9,7 +9,7 @@
 ;; partway through a frame (as at H-blank) renders the scanlines before and after the change as two
 ;; dispatches with different registers.
 
-;; What every system's PPU shares: pictureColor, Show and gameFrameLength
+;; What every system's PPU shares: pictureColor, Show and the game's clock
 (import "../common/ppu.zgal")
 
 ;; A tile is 8 x 8 pixels of 2 bits, in two planes of a byte per row: plane0 holds each pixel's low

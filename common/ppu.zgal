@@ -1,6 +1,6 @@
 ;; What every system's PPU shares, imported by each system's file (nes/nes.zgal, ...): how a
-;; picture's pixels are stored, showing a picture on the screen, and the game frame's length. Each
-;; system's memory, registers and rendering are its own.
+;; picture's pixels are stored, showing a picture on the screen, and the game's clock. Each system's
+;; memory, registers and rendering are its own.
 
 ;; From the standard library: srgbEncode and srgbDecode
 (import color)
@@ -39,3 +39,15 @@
 
 ;; How long a game frame is: the systems run at 60 frames a second (NTSC)
 (define gameFrameLength (/ 1.0 60.0))
+
+;; The game's clock, for an app's frame handler: the time since the last game frame, to which the
+;; handler adds the time elapsed. Whether that makes a game frame due:
+(define (gameFrameDue [clock : float]) : bool
+  (>= clock gameFrameLength))
+
+;; And the clock to keep, less the game frame if one was due. At most one is run each frame drawn, so
+;; at most one more is left over.
+(define (clockAfterFrame [clock : float]) : float
+  (if (gameFrameDue clock)
+      (min (- clock gameFrameLength) gameFrameLength)
+      clock))

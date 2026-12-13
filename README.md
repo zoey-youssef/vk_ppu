@@ -8,7 +8,8 @@ Everything is written in ZGAL, the shader and render graph language of [zgal](ht
 
 Each system's PPU is its own (`<system>/<system>.zgal`), with a README of how it works and what it
 supports. They import what they share from `common/ppu.zgal`: showing the picture on the screen
-(`Show`), storing a colour into the picture (`pictureColor`, `rgb565Color`) and the game frame's length.
+(`Show`), storing a colour into the picture (`pictureColor`, `rgb565Color`) and the game's clock
+(`gameFrameDue`, `clockAfterFrame`).
 
 - [NES](nes/README.md): `smb3`, `batman`
 - [Genesis](genesis/README.md): `truxton_fortress`, `truxton_base`, `truxton_lightning`
