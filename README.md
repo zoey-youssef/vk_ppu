@@ -29,7 +29,7 @@ Genesis and PC Engine scenes, one frame each from the game harness, go in `<syst
     make test                  # captures frames 1 to 120 headless, with validation (incl. sync),
                                # and compares them with tests/approved
     make approve-screenshots   # accepts the last run's frames
-    make test-tools            # tests the dump tools (tools/dump, Racket and Python 3)
+    make test-tools            # tests the dump and animation tools (tools/, Racket and Python 3)
     make test-scripts          # tests the comparer, test scripts and pre-push hook (no GPU)
 
 `make test` and `make test-web` end with a line per game, such as `smb3: 8/8 frames ok`, which names

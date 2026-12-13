@@ -10,8 +10,8 @@
 #                              with tests/approved
 #   make test-scripts        - test the screenshot comparer, the test scripts and the pre-push hook
 #                              (no GPU; separate from make test)
-#   make test-tools          - test the dump tools (tools/dump, Racket and Python; not part of
-#                              make test)
+#   make test-tools          - test the dump tools (tools/dump, Racket and Python) and the Genesis
+#                              animations' (tools/genesis, Python); not part of make test
 
 # Compiler: clang, the one the wrapper is tested with (Apple's c++ on macOS, clang++ on Linux),
 # unless CXX is given in the environment or on the command line (make CXX=g++). make's built-in
@@ -102,11 +102,12 @@ approve-screenshots:
 		done; \
 	done
 
-# The dump tools' tests, which need only Racket (see tools/dump/genesis.md) and Python 3
+# The dump and animation tools' tests, which need only Racket (see tools/dump/genesis.md) and Python 3
 test-tools:
 	raco test tools/dump
 	python3 tools/dump/test/check-scene-test.py
 	python3 tools/dump/test/import-scene-test.py
+	python3 tools/genesis/test/import-animation-test.py
 
 # The screenshot comparer's, the test scripts' and the pre-push hook's own tests, with stand-in games
 test-scripts: $(OUT)/compare_screenshots

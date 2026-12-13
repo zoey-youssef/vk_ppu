@@ -137,8 +137,8 @@ with a notice that it was skipped. To move CI to a newer
 harness, change `HARNESS_SHA` (and the uv version, if the harness's changed) and the commit in the
 links to the harness's docs, which `harness-check.sh` compares with it. If the harness
 raised `formatVersion`, the check fails until `GTH_FORMAT_VERSION` in `test/check.py` follows, and
-`FORMAT_VERSION` in `import-scene.py` with it: first check what changed against everything here
-that reads a dump.
+`FORMAT_VERSION` in `import-scene.py` (which `tools/genesis/import-animation.py` uses too) with it:
+first check what changed against everything here that reads a dump.
 
 ## Games, BIOS files and licensing
 

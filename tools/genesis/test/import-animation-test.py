@@ -1,0 +1,235 @@
+"""Tests import-animation.py on made-up dumps: python3 tools/genesis/test/import-animation-test.py"""
+
+import importlib.util
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+import unittest.mock
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(ROOT / "tests"))
+from png import write_png
+
+spec = importlib.util.spec_from_file_location(
+    "import_animation", ROOT / "tools" / "genesis" / "import-animation.py"
+)
+tool = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tool)
+# A process can't import the script by its name, which has a hyphen
+tool.ProcessPoolExecutor = ThreadPoolExecutor
+
+FIRST = 100
+WIDTH, HEIGHT = 256, 224
+PLANE_B, SPRITES, SCROLLS = 0x2000, 0x3000, 0x3800
+INFO = """formatVersion=1
+console=Genesis
+pin=0123456789abcdef0123456789abcdef01234567
+recording=/Users/someone/inbox/game-1.gthrec
+frame={frame}
+width=256
+height=224
+"""
+
+
+def tile(colour):
+    """A tile of one colour."""
+    return bytes([colour << 4 | colour]) * 32
+
+
+def memory():
+    """A frame: plane A shows tile 1 in its second row of cells, and tile 2 in its fourth."""
+    vram = bytearray(65536)
+    for column in range(32):
+        struct.pack_into(">H", vram, (1 * 32 + column) * 2, 0x400 + 1)
+        struct.pack_into(">H", vram, (3 * 32 + column) * 2, 0x400 + 2)
+    vram[0x401 * 32 : 0x403 * 32] = tile(1) + tile(2)
+    registers = bytearray(24)
+    registers[0], registers[1] = 0x04, 0x44
+    registers[4], registers[5], registers[13] = PLANE_B >> 13, SPRITES >> 9, SCROLLS >> 10
+    cram = b"".join(struct.pack(">H", (i & 7) << 1 | (i >> 3) << 5) for i in range(64))
+    return {"vram.bin": vram, "cram.bin": cram, "vsram.bin": bytearray(80), "registers.bin": registers}
+
+
+def copy(files):
+    return {name: bytearray(data) for name, data in files.items()}
+
+
+def draw(files):
+    return tool.check_scene.genesis({name: bytes(data) for name, data in files.items()}, WIDTH, HEIGHT)
+
+
+def unpack(out, index):
+    """(VRAM's changing blocks by number, registers, scrolls) of a frame, from the files written."""
+    blocks = (out / "blocks.bin").read_bytes()
+    assert len(blocks) == 8 + 2 * 2048
+    frames, count = struct.unpack_from("<2I", blocks)
+    numbers = struct.unpack_from(f"<{count}H", blocks, 8)
+    contents = (out / "contents.bin").read_bytes()
+    picks = struct.unpack(f"<{frames * count}H", (out / "picks.bin").read_bytes())
+    row = picks[index * count : (index + 1) * count]
+    frame = (out / "frames.bin").read_bytes()[index * 28 : (index + 1) * 28]
+    return {n: contents[p * 32 : p * 32 + 32] for n, p in zip(numbers, row)}, frame[:24], frame[24:]
+
+
+class ImportAnimation(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root, self.dumps = Path(directory.name) / "repo", Path(directory.name) / "dumps"
+        self.assets = self.root / "genesis" / "game_boss" / "assets"
+        self.out = self.assets / "animation"
+
+    def write(self, frames, pictures=None):
+        """Writes the dumps of `frames`, with the pictures of other memory where `pictures` (by
+        index) says what they were drawn with, and the scene from the first."""
+        for i, files in enumerate(frames):
+            dump = self.dumps / str(FIRST + i)
+            dump.mkdir(parents=True, exist_ok=True)
+            for name, data in files.items():
+                (dump / name).write_bytes(data)
+            (dump / "info.txt").write_text(INFO.format(frame=FIRST + i))
+            rows = (pictures or {}).get(i) or draw(files)
+            write_png(dump / "screenshot.png", WIDTH, HEIGHT, rows)
+        self.assets.mkdir(parents=True, exist_ok=True)
+        for name, data in frames[0].items():
+            (self.assets / name).write_bytes(data)
+        info = INFO.format(frame=FIRST).replace("/Users/someone/inbox/", "")
+        (self.assets / "info.txt").write_text(info)
+
+    def imports(self):
+        return tool.import_animation("game_boss", self.dumps, self.root)
+
+    def refuses(self, reason):
+        with self.assertRaisesRegex(ValueError, reason):
+            self.imports()
+        self.assertFalse(self.out.exists(), "a refusal wrote something")
+
+    def test_holds_what_changes(self):
+        first, second, third = memory(), memory(), memory()
+        second["vram.bin"][0x401 * 32 : 0x402 * 32] = tile(5)
+        second["registers.bin"][7] = 3
+        third["vsram.bin"][0:4] = b"\x00\x02\x01\x03"
+        self.write([first, second, third])
+        _, size, count, differing = self.imports()
+        self.assertEqual((count, differing), (3, []))
+        for i, files in enumerate((first, second, third)):
+            blocks, registers, scrolls = unpack(self.out, i)
+            # Only the tile that changes is stored, in every frame
+            self.assertEqual(blocks, {0x401: bytes(files["vram.bin"][0x401 * 32 : 0x402 * 32])})
+            self.assertEqual(registers, files["registers.bin"])
+            self.assertEqual(scrolls, files["vsram.bin"][:4])
+        # Two contents: the third frame's is the first's
+        self.assertEqual((self.out / "contents.bin").stat().st_size, 64)
+        self.assertEqual(size, sum(path.stat().st_size for path in self.out.glob("*.bin")))
+        self.assertEqual(
+            (self.out / "info.txt").read_text(),
+            "recording=game-1.gthrec\nframes=100-102\ndifferentPixels=\n",
+        )
+
+    def test_undoes_a_late_tile(self):
+        """Tiles 1 and 2 are written, but tile 2 only after the picture had passed it."""
+        first, second = memory(), memory()
+        second["vram.bin"][0x401 * 32 : 0x403 * 32] = tile(5) + tile(6)
+        drawn = copy(second)
+        drawn["vram.bin"][0x402 * 32 : 0x403 * 32] = tile(2)
+        self.write([first, second, second], {1: draw(drawn)})
+        self.assertEqual(self.imports()[3], [])
+        self.assertEqual(unpack(self.out, 1)[0], {0x401: tile(5), 0x402: tile(2)})
+        self.assertEqual(unpack(self.out, 2)[0], {0x401: tile(5), 0x402: tile(6)})
+
+    def test_undoes_part_of_a_tile(self):
+        """The write lands when three of the tile's rows have been drawn."""
+        first, second = memory(), memory()
+        second["vram.bin"][0x401 * 32 : 0x402 * 32] = tile(5)
+        drawn = copy(second)
+        drawn["vram.bin"][0x401 * 32 : 0x401 * 32 + 12] = tile(1)[:12]
+        self.write([first, second], {1: draw(drawn)})
+        self.assertEqual(self.imports()[3], [])
+        self.assertEqual(unpack(self.out, 1)[0], {0x401: tile(1)[:12] + tile(5)[12:]})
+
+    def test_undoes_a_late_register(self):
+        first, second = memory(), memory()
+        second["registers.bin"][7] = 3
+        second["registers.bin"][20] = 9  # A DMA register, which no picture shows
+        self.write([first, second], {1: draw(first)})
+        self.assertEqual(self.imports()[3], [])
+        registers = unpack(self.out, 1)[1]
+        self.assertEqual((registers[7], registers[20]), (0, 9))
+
+    def test_counts_what_still_differs(self):
+        """The backdrop changes at line 200, which one set of registers can't show."""
+        first, second = memory(), memory()
+        second["registers.bin"][7] = 3
+        self.write([first, second], {1: draw(first)[:200] + draw(second)[200:]})
+        self.assertEqual(self.imports()[3], [f"2:{24 * WIDTH}"])
+        self.assertIn(f"differentPixels=2:{24 * WIDTH}\n", (self.out / "info.txt").read_text())
+
+    def test_refuses_what_it_cannot_hold(self):
+        for name, at, reason in (
+            ("cram.bin", 3, "colours change"),
+            ("vsram.bin", 5, "columns' vertical scrolls change"),
+        ):
+            with self.subTest(name):
+                second = copy(memory())
+                second[name][at] ^= 2
+                self.write([memory(), second])
+                self.refuses(reason)
+
+    def test_refuses_other_dumps(self):
+        self.write([memory(), memory(), memory()])
+        path = self.dumps / str(FIRST + 1) / "info.txt"
+        good = path.read_text()
+        for old, new, reason in (
+            ("formatVersion=1", "formatVersion=2", "formatVersion isn't 1"),
+            ("width=256", "width=256\nwarning=something", "has warnings"),
+            ("console=Genesis", "console=PC Engine", "not a Genesis dump"),
+            ("frame=101", "frame=107", "not a Genesis dump of frame 101"),
+            ("game-1", "game-2", "not from the scene's recording"),
+            ("pin=0", "pin=1", "its pin isn't the scene's"),
+        ):
+            with self.subTest(new):
+                self.assertIn(old, good)
+                path.write_text(good.replace(old, new))
+                self.refuses(reason)
+        path.write_text(good)
+        (self.assets / "cram.bin").write_bytes(bytes(128))
+        self.refuses("isn't the scene's dump")
+
+    def test_reads_the_version_that_scenes_do(self):
+        self.write([memory(), memory()])
+        with unittest.mock.patch.object(tool.import_scene, "FORMAT_VERSION", "2"):
+            self.refuses("formatVersion isn't 2")
+
+    def test_command_line_refuses_a_bad_info(self):
+        """import-scene.py's own refusal, reported without a traceback."""
+        self.write([memory(), memory()])
+        (self.dumps / str(FIRST + 1) / "info.txt").write_text("not a key and a value\n")
+        script = ROOT / "tools" / "genesis" / "import-animation.py"
+        ran = subprocess.run(
+            [sys.executable, script, "game_boss", self.dumps], cwd=self.root, capture_output=True, text=True
+        )
+        self.assertEqual(ran.returncode, 1)
+        self.assertRegex(ran.stderr, r"^import-animation\.py: info\.txt has a line that isn't key=value")
+        self.assertFalse(self.out.exists())
+
+    def test_refuses_a_gap(self):
+        self.write([memory(), memory(), memory()])
+        (self.dumps / str(FIRST + 1)).rename(self.dumps / "aside")
+        self.refuses("without a gap")
+
+    def test_refuses_to_overwrite(self):
+        self.write([memory(), memory()])
+        self.imports()
+        before = {path: path.read_bytes() for path in self.out.iterdir()}
+        with self.assertRaisesRegex(ValueError, "exists"):
+            self.imports()
+        self.assertEqual({path: path.read_bytes() for path in self.out.iterdir()}, before)
+
+
+if __name__ == "__main__":
+    unittest.main()

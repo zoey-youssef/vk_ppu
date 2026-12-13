@@ -28,6 +28,36 @@ Listed in `genesis/games.mk`. A scene is one frame of a game, so it doesn't move
 - `truxton_fortress`, `truxton_base`, `truxton_lightning`: Truxton. The level is planes A and B
   scrolled as a whole, and the status column on the right is the window.
 
+## Animation
+
+A scene's `assets/animation` can hold the game's frames after the scene's own, for the renderer to
+animate (no scene has one yet). Colours and column scrolls that change aren't supported.
+
+It holds only what changes from frame to frame, in little-endian files that the shader
+reads as they are:
+
+| File | Contents |
+|---|---|
+| `blocks.bin` | The number of frames and of VRAM's changing blocks of 32 bytes (32 bits each), then the blocks' numbers (2048 of 16 bits, of which the first ones are used) |
+| `contents.bin` | Every different 32 bytes that those blocks hold |
+| `picks.bin` | For each frame, which of `contents.bin` each changing block holds (16 bits each) |
+| `frames.bin` | For each frame, the 24 registers and the first 4 bytes of VSRAM: planes A's and B's scrolls |
+| `info.txt` | The recording, its frames, and which frames (from 1) differ from the emulator's picture, as `frame:pixels` |
+
+A game may also write VRAM and registers while the picture is drawn, so the memory at a frame's end isn't
+always what its picture was drawn with. Where a dump doesn't reproduce its own picture, the import
+undoes the writes that came too late for it.
+
+To animate a scene, [import it](../tools/dump/README.md#importing-a-scene), then dump its frame again and
+the ones after it, outside this repository, each into a directory named by its number, and import those:
+
+```sh
+for f in $(seq 1125 1244); do gth dump DATA_DIR RECORDING --frame $f --out DUMPS_DIR/$f; done
+tools/genesis/import-animation.py truxton_fortress DUMPS_DIR
+```
+
+The files grow with the number of frames: 120 take 50 to 115 KB.
+
 ## Supported
 
 - Planes A and B: 4-bit tiles with palettes, flips and priority, and planes of 32, 64 or 128 cells
@@ -69,3 +99,5 @@ Listed in `genesis/games.mk`. A scene is one frame of a game, so it doesn't move
   limits, masking, and the list's links. Masking on the first line, which that redraw leaves out, is
   checked against a second redraw without the sprites it hides. The expected and received pictures
   are in `build/screenshots/genesis_planes` (`build/screenshots-web` for the web).
+
+`make test-tools` tests `import-animation.py` on made-up dumps.
