@@ -5,6 +5,7 @@
 ;; Three passes: FindSprites walks the sprite table's linked list once, SelectLineSprites picks each
 ;; line's sprites from it, and Vdp draws the picture. Each of Vdp's invocations draws one pixel on its
 ;; own, without shared memory: it finds each layer's pixel there, then keeps the front-most opaque one.
+;; Before them, an animated scene's Animate puts the game frame's memory in place.
 
 ;; What every system's PPU shares: Show and rgb565Color
 (import "../common/ppu.zgal")
@@ -266,17 +267,68 @@
           [color (bitor (shl (at cram.bytes (* index 2)) 8) (at cram.bytes (+ (* index 2) 1)))])
      (store! picture (ivec2 globalInvocationId.xy) (cramColor color)))))
 
+;; An animation (assets/animation, from tools/genesis/import-animation.py): what changes in the VDP's
+;; memory over a run of the game's frames. CRAM doesn't.
+
+;; How many frames it has, and which blocks of 32 bytes of VRAM change
+(struct AnimationBlocks
+  (frameCount uint)
+  (blockCount uint)
+  (blocks (array uint16 2048))) ; The first blockCount, in order
+;; A frame's registers, and planes A's and B's vertical scrolls, the first two words of VSRAM
+(struct AnimationFrame
+  (registers (array uint8 24))
+  (scrolls (array uint8 4)))
+;; 32 bytes of VRAM: a tile, or part of a table
+(struct VramBlock
+  (bytes (array uint8 32)))
+
+;; Writes a game frame's memory: its registers and scrolls, and every block of VRAM that the animation
+;; changes, so a frame doesn't depend on which one was drawn before it. One invocation a block.
+(compute-material Animate
+  (workgroup 64)
+  (bindings
+   (vram (buffer Vram))
+   (vsram (buffer Vsram))
+   (registers (buffer Registers))
+   (frames (buffer-array AnimationFrame))
+   (changing (buffer AnimationBlocks))
+   (contents (buffer-array VramBlock)) ; All that the changing blocks hold over the animation
+   (picks (buffer-array uint16)))      ; Which of contents each one holds, a row of blocks a frame
+  (push (gameFrame uint))              ; From 1, the scene's own frame. After the last, it starts again.
+  (compute
+   (let* ([i globalInvocationId.x]
+          [frame (remainder (- (max gameFrame 1) 1) changing.frameCount)])
+     (when (= i 0)
+       (for ([n (range (uint 0) 24)])
+         (write! (at registers.values n) (uint8 (at (.registers (at frames frame)) n))))
+       (for ([n (range (uint 0) 4)])
+         (write! (at vsram.bytes n) (uint8 (at (.scrolls (at frames frame)) n)))))
+     ;; The dispatch has room for more blocks than most animations change
+     (when (< i changing.blockCount)
+       (let* ([start (* (at changing.blocks i) 32)]
+              [pick (at picks (+ (* frame changing.blockCount) i))])
+         (for ([n (range (uint 0) 32)])
+           (write! (at vram.bytes (+ start n)) (uint8 (at (.bytes (at contents pick)) n)))))))))
+
 ;; Draws a scene from the four files of its assets. The scene gives the picture's size, as images are
-;; sized before the registers are read: 320 (H40) or 256 (H32) by 224 or 240 pixels.
+;; sized before the registers are read: 320 (H40) or 256 (H32) by 224 or 240 pixels. An animated scene
+;; also has the files of assets/animation, and changes the memory in place each frame.
 (graph GenesisGraph
   (parameter headless bool)
   (parameter capture bool)
   (parameter pictureWidth uint)
   (parameter pictureHeight uint)
+  (parameter animated bool)
+  (input gameFrame (per-frame uint))
   (buffer-file vram Vram "vram.bin")
   (buffer-file cram Cram "cram.bin")
   (buffer-file vsram Vsram "vsram.bin")
   (buffer-file registers Registers "registers.bin")
+  (buffer-file frames AnimationFrame "animation/frames.bin" #:when animated)
+  (buffer-file changing AnimationBlocks "animation/blocks.bin" #:when animated)
+  (buffer-file contents VramBlock "animation/contents.bin" #:when animated)
+  (buffer-file picks uint16 "animation/picks.bin" #:when animated)
   (buffer list SpriteList 1 #:frames per-frame)
   (buffer lines LineSprites pictureHeight #:frames per-frame)
   (image picture rgba8 (fixed pictureWidth pictureHeight) #:frames per-frame)
@@ -284,12 +336,17 @@
   ;; Shown in a window; headless, the capture reads the picture
   (target screen (surface #:depth none) #:when (not headless))
 
+  ;; As many invocations as VRAM has blocks, as the graph can't count a file's elements: Animate
+  ;; skips the rest
+  (material animating Animate vram vsram registers frames changing contents picks
+            #:push ((gameFrame gameFrame)) #:invocations (2048) #:when animated)
   (material finding FindSprites vram registers list #:invocations (1))
   (material selecting SelectLineSprites registers list lines
             #:push ((height pictureHeight)) #:invocations (pictureHeight))
   (material vdp Vdp vram cram vsram registers list lines picture #:invocations (pictureWidth pictureHeight))
   (material showing Show picture (pictureSampler nearest) #:when (not headless))
 
+  (dispatch animate animating #:when animated)
   (dispatch findSprites finding)
   (dispatch selectSprites selecting)
   (dispatch render vdp)

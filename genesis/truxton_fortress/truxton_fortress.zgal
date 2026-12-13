@@ -1,19 +1,13 @@
-;; Truxton: the fortress, from the harness's dump of one frame (assets/info.txt names the
-;; recording and frame). The scene doesn't move.
+;; Truxton: the fortress, from the harness's dumps of 120 frames in a row
+;; (assets/animation/info.txt names the recording and the frames).
 ;;
-;;     truxton_fortress                                     in a window
-;;     truxton_fortress --frames 1 --capture frame.png      headless
+;;     truxton_fortress                                           in a window
+;;     truxton_fortress --capture-frames 1,2,60 --capture DIR     those frames headless, as DIR/<frame>.png
 
-(import "../genesis.zgal")
+(import "../truxton.zgal")
 
-(app TruxtonFortress
-  (run GenesisGraph
-    (headless headless)
-    (capture capture)
-    (pictureWidth 320)
-    (pictureHeight 224)))
-
-(main TruxtonFortress
+(main Truxton
   (about "Truxton's fortress on a Genesis VDP written as a compute shader")
   (window "truxton_fortress" 320 224)
+  (timestep #:max 1/30 #:fixed 1/60)
   (capture captured))

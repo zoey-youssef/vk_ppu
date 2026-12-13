@@ -1,19 +1,13 @@
-;; Truxton: the lightning weapon, from the harness's dump of one frame (assets/info.txt names the
-;; recording and frame). The scene doesn't move.
+;; Truxton: the lightning weapon, then a bomb, from the harness's dumps of 120 frames in a row
+;; (assets/animation/info.txt names the recording and the frames).
 ;;
-;;     truxton_lightning                                     in a window
-;;     truxton_lightning --frames 1 --capture frame.png      headless
+;;     truxton_lightning                                           in a window
+;;     truxton_lightning --capture-frames 1,2,60 --capture DIR     those frames headless, as DIR/<frame>.png
 
-(import "../genesis.zgal")
+(import "../truxton.zgal")
 
-(app TruxtonLightning
-  (run GenesisGraph
-    (headless headless)
-    (capture capture)
-    (pictureWidth 320)
-    (pictureHeight 224)))
-
-(main TruxtonLightning
+(main Truxton
   (about "Truxton's lightning weapon on a Genesis VDP written as a compute shader")
   (window "truxton_lightning" 320 224)
+  (timestep #:max 1/30 #:fixed 1/60)
   (capture captured))

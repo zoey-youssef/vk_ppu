@@ -10,7 +10,9 @@
     (headless headless)
     (capture capture)
     (pictureWidth pictureWidth)
-    (pictureHeight pictureHeight)))
+    (pictureHeight pictureHeight)
+    (animated #f)
+    (gameFrame 1)))
 
 (main GenesisPlanes
   (about "Draws the Genesis dump in assets, for planes_test.py and sprites_test.py in tests/genesis")

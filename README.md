@@ -23,6 +23,7 @@ Genesis and PC Engine scenes, one frame each from the game harness, go in `<syst
 (`genesis/`, `pce/`), with the emulator's picture in `tests/reference/<scene>.png`:
 [Importing a scene](tools/dump/README.md#importing-a-scene). The scene's program goes beside its
 `assets`, as `<system>/<scene>/<scene>.zgal`, and `<system>/games.mk` lists the scene's name.
+Genesis scenes are animated from the frames after theirs: [Animation](genesis/README.md#animation).
 
     make                       # builds every game, as build/<game>/<game>
     build/smb3/smb3            # in a window (--help for the options)
@@ -33,8 +34,9 @@ Genesis and PC Engine scenes, one frame each from the game harness, go in `<syst
     make test-scripts          # tests the comparer, test scripts and pre-push hook (no GPU)
 
 `make test` and `make test-web` end with a line per game, such as `smb3: 8/8 frames ok`, which names
-any frames that failed. Before those, the Genesis planes and sprites tests and the PC Engine background
-and sprites tests print their own ([genesis/README.md](genesis/README.md#tests), [pce/README.md](pce/README.md#tests)).
+any frames that failed. Before those, the Genesis planes, sprites and animation tests and the PC
+Engine background and sprites tests print their own ([genesis/README.md](genesis/README.md#tests),
+[pce/README.md](pce/README.md#tests)).
 
 The games also run on the web (WebGPU), from TypeScript and WGSL the same ZGAL compiles to. That
 needs Node 24 and npm as well, and the first `make web` downloads the wasi-sdk zgal pins into

@@ -78,6 +78,7 @@ test: all $(OUT)/compare_screenshots $(OUT)/genesis_planes/genesis_planes $(OUT)
 	@status=0; \
 	tests/genesis/planes_test.py $(OUT)/compare_screenshots native || status=1; \
 	tests/genesis/sprites_test.py $(OUT)/compare_screenshots native || status=1; \
+	tests/genesis/animation_test.py $(OUT)/compare_screenshots native || status=1; \
 	tests/pce/background_test.py $(OUT)/compare_screenshots native || status=1; \
 	tests/pce/sprites_test.py $(OUT)/compare_screenshots native || status=1; \
 	tests/run_screenshot_tests.sh $(OUT)/compare_screenshots $(RECEIVED) $(CAPTURE_FRAMES) native $(GAMES) || status=1; \
@@ -88,6 +89,7 @@ test-web: web $(OUT)/compare_screenshots $(OUT)/web/genesis_planes $(OUT)/web/pc
 	@status=0; \
 	tests/genesis/planes_test.py $(OUT)/compare_screenshots web || status=1; \
 	tests/genesis/sprites_test.py $(OUT)/compare_screenshots web || status=1; \
+	tests/genesis/animation_test.py $(OUT)/compare_screenshots web || status=1; \
 	tests/pce/background_test.py $(OUT)/compare_screenshots web || status=1; \
 	tests/pce/sprites_test.py $(OUT)/compare_screenshots web || status=1; \
 	tests/run_screenshot_tests.sh $(OUT)/compare_screenshots $(OUT)/screenshots-web $(CAPTURE_FRAMES) web $(GAMES) || status=1; \

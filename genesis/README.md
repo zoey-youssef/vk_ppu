@@ -17,23 +17,33 @@ A frame is three passes:
    sprites, then the same layers' pixels with priority. Where sprites overlap, the first one in the
    list that is opaque there is the sprites' pixel, even if a later one has priority.
 
+An animated scene has a pass before these, `Animate`, which writes the game frame's memory
+([Animation](#animation)).
+
 The reference for how the hardware behaves is Genesis Plus GX, whose pictures the scenes must match.
 
 ## Scenes
 
-Listed in `genesis/games.mk`. A scene is one frame of a game, so it doesn't move. Its program,
-`genesis/<scene>/<scene>.zgal`, runs `GenesisGraph` at its picture's size, on the dumps in
-`genesis/<scene>/assets`.
+Listed in `genesis/games.mk`. A scene is a frame of a game, whose dump is in `genesis/<scene>/assets`,
+and the 119 frames after it, in `assets/animation`. Its program, `genesis/<scene>/<scene>.zgal`, runs
+the `Truxton` app of `genesis/truxton.zgal`: `GenesisGraph` at the picture's size, and the game's clock.
+After the last frame it starts again from the first, with a visible jump.
 
-- `truxton_fortress`, `truxton_base`, `truxton_lightning`: Truxton. The level is planes A and B
-  scrolled as a whole, and the status column on the right is the window.
+All are Truxton. The level is planes A and B scrolled as a whole, and the status column on the right
+is the window:
+
+- `truxton_fortress`: flying up over the fortress.
+- `truxton_base`: flying up over the base.
+- `truxton_lightning`: the lightning weapon, then a bomb. The bomb's skull is the window, which the
+  game flashes over the whole screen about 6 times a second.
 
 ## Animation
 
-A scene's `assets/animation` can hold the game's frames after the scene's own, for the renderer to
-animate (no scene has one yet). Colours and column scrolls that change aren't supported.
+All three scenes are animated from dumps of the game's own frames, none by hand. Between frames the
+game scrolls the planes, moves its sprites, uploads their tiles and writes new rows of the level, all
+of which the dumps hold, so a frame can be checked against the emulator's picture of it.
 
-It holds only what changes from frame to frame, in little-endian files that the shader
+`assets/animation` holds only what changes from frame to frame, in little-endian files that the shader
 reads as they are:
 
 | File | Contents |
@@ -44,9 +54,18 @@ reads as they are:
 | `frames.bin` | For each frame, the 24 registers and the first 4 bytes of VSRAM: planes A's and B's scrolls |
 | `info.txt` | The recording, its frames, and which frames (from 1) differ from the emulator's picture, as `frame:pixels` |
 
-A game may also write VRAM and registers while the picture is drawn, so the memory at a frame's end isn't
+`Animate` writes all of a frame's blocks, registers and scrolls, so no frame depends on the one drawn
+before. Colours and column scrolls that change aren't supported, as no scene needs them.
+
+Truxton also writes VRAM and registers while the picture is drawn, so the memory at a frame's end isn't
 always what its picture was drawn with. Where a dump doesn't reproduce its own picture, the import
-undoes the writes that came too late for it.
+undoes the writes that came too late for it. 326 of the 360 frames then match the emulator exactly.
+The others show memory that changed partway down the picture, which one set of memory can't:
+
+- `truxton_base`: 13 frames, by 32 of the 71680 pixels at most. In 12, two sprites share a tile that
+  changed between them; the other differs in the score's digits.
+- `truxton_lightning`: 21 frames, by 740 pixels at most. The largest are frames where the bomb comes or
+  goes, which the emulator draws with it on only some of the lines. The rest are in sprites' tiles.
 
 To animate a scene, [import it](../tools/dump/README.md#importing-a-scene), then dump its frame again and
 the ones after it, outside this repository, each into a directory named by its number, and import those:
@@ -80,15 +99,15 @@ The files grow with the number of frames: 120 take 50 to 115 KB.
 ## Not supported
 
 - Shadow and highlight (register 12 bit 3), which no scene turns on.
-- Register, scroll or colour changes partway through a frame: the whole frame uses the dump's values,
-  and no scene needs more.
+- Register, scroll or colour changes partway through a frame: the whole frame uses one set of values.
+  Only some frames of `truxton_lightning`'s animation need more ([Animation](#animation)).
 - The display turned off, the left column blanked, reduced colours (register 0 bit 2 clear),
   interlace, mode 4 (Master System) and 128 KB of VRAM: those register bits are ignored.
 - The invalid plane sizes (64 x 128 cells and larger, or either size field set to 2).
 
 ## Tests
 
-`make test` and `make test-web` check the renderer in two ways, both exact:
+`make test` and `make test-web` check the renderer in three ways, all exact:
 
 - Each scene's frame 1 against the emulator's picture, every pixel.
 - `tests/genesis/planes_test.py` draws the scenes without their sprites, and random memory under
@@ -99,5 +118,7 @@ The files grow with the number of frames: 120 take 50 to 115 KB.
   limits, masking, and the list's links. Masking on the first line, which that redraw leaves out, is
   checked against a second redraw without the sprites it hides. The expected and received pictures
   are in `build/screenshots/genesis_planes` (`build/screenshots-web` for the web).
+- `tests/genesis/animation_test.py` draws frames of each scene's animation, some after it starts again,
+  and compares each with the same redraw of the memory that `assets/animation` holds for it.
 
 `make test-tools` tests `import-animation.py` on made-up dumps.

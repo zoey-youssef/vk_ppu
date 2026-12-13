@@ -1,0 +1,22 @@
+;; The app that Truxton's scenes' programs run: the dumps in the scene's assets, animated over the
+;; game frames of its assets/animation, then again from the first.
+
+(import "genesis.zgal")
+
+;; The game's clock: a game frame every 60th of a second. Game frame 1 is the scene's own.
+(app Truxton
+  (state
+   (gameFrame uint 0)
+   (clock float 0.0))
+  (on (frame elapsed)
+    (let* ([clock (+ state.clock elapsed)])
+      (with state
+            #:gameFrame (if (gameFrameDue clock) (+ state.gameFrame 1) state.gameFrame)
+            #:clock (clockAfterFrame clock))))
+  (run GenesisGraph
+    (headless headless)
+    (capture capture)
+    (pictureWidth 320)
+    (pictureHeight 224)
+    (animated #t)
+    (gameFrame state.gameFrame)))

@@ -1,0 +1,3 @@
+recording=truxton-md-20261206T002625Z-8064-0004.gthrec
+frames=1125-1244
+differentPixels=

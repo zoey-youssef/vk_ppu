@@ -1,19 +1,13 @@
-;; Truxton: the base, from the harness's dump of one frame (assets/info.txt names the
-;; recording and frame). The scene doesn't move.
+;; Truxton: the base, from the harness's dumps of 120 frames in a row
+;; (assets/animation/info.txt names the recording and the frames).
 ;;
-;;     truxton_base                                     in a window
-;;     truxton_base --frames 1 --capture frame.png      headless
+;;     truxton_base                                           in a window
+;;     truxton_base --capture-frames 1,2,60 --capture DIR     those frames headless, as DIR/<frame>.png
 
-(import "../genesis.zgal")
+(import "../truxton.zgal")
 
-(app TruxtonBase
-  (run GenesisGraph
-    (headless headless)
-    (capture capture)
-    (pictureWidth 320)
-    (pictureHeight 224)))
-
-(main TruxtonBase
+(main Truxton
   (about "Truxton's base on a Genesis VDP written as a compute shader")
   (window "truxton_base" 320 224)
+  (timestep #:max 1/30 #:fixed 1/60)
   (capture captured))
