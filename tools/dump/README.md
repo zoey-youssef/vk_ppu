@@ -42,8 +42,10 @@ format changes; ppu reads versions 1 and 2. In short:
 - `--scan` writes per-frame counters (sprites, H40, hscroll mode, window, raster interrupt) to
   pick frames from a recording.
 
-The renderers draw a scene from its memory files and register rows only, so a scene's frame must
-not write memory while it is drawn (its `*-writes.bin` files empty) until they apply the writes.
+The Genesis and PC Engine renderers draw a scene from its memory files and register rows only, so
+their scenes' frames must not write memory while they are drawn (their `*-writes.bin` files empty)
+until they apply the writes. SNES scenes may have writes: the SNES renderer is to replay them line
+by line, as `dkc_jungle`'s HDMA colour gradient needs ([snes/README.md](../../snes/README.md)).
 `import-animation.py` takes a `perLine=yes` dump only when nothing changed while it was drawn
 (no writes, and on Genesis every line's registers those of `registers.bin`): it holds the memory as
 each frame ended.
@@ -95,7 +97,9 @@ emulator's picture of it.
    high-resolution ones, which it refuses. Made-up frames test the backgrounds, 16 x 16 tiles,
    Mode 7, sprites and priority rotation, windows, and Snes9x's colour math (dimming, clipping,
    halving, sprite palettes 0-3). Mosaic, the 32-sprite and 34-tile limits, adding the sub screen
-   and clipping to black have no test of their own: only the recording's frames cover them.
+   and clipping to black have no test of their own: only the recording's frames cover them. In CI,
+   `dkc_jungle`'s redraw (`make test-tools`) is the only check of the sprite limits, and nothing
+   checks mosaic, adding the sub screen or clipping to black, which that scene doesn't use.
 4. Import it under a scene id, `<game>_<scene>` in lower-case letters, digits and underscores:
 
    ```sh

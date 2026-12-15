@@ -1,0 +1,18 @@
+formatVersion=2
+console=SNES
+core=snes9x
+libraryVersion=1.63 a41e315
+pin=a41e315ef140ca14ac5f1708c41fa054e9553902
+recording=dkc-jungle.gthrec
+coreOptions=snes9x_overscan=auto
+pictureOptions=snes9x_blargg=disabled,snes9x_gfx_clip=enabled,snes9x_gfx_hires=enabled,snes9x_gfx_transp=enabled,snes9x_hires_blend=disabled,snes9x_layer_1=enabled,snes9x_layer_2=enabled,snes9x_layer_3=enabled,snes9x_layer_4=enabled,snes9x_layer_5=enabled,snes9x_overscan=auto,snes9x_reduce_sprite_flicker=disabled
+frame=4150
+width=256
+height=224
+rows=224
+rowBytes=90
+field=1
+paletteWrites=113
+vramWrites=0
+oamWrites=0
+perLine=yes

@@ -14,13 +14,14 @@ supports. They import what they share from `common/ppu.zgal`: showing the pictur
 - [NES](nes/README.md): `smb3`, `batman`
 - [Genesis](genesis/README.md): `truxton_fortress`, `truxton_base`, `truxton_lightning`
 - [PC Engine](pce/README.md): `gunhed_fortress`, `gunhed_towers`, `gunhed_boss`
+- [SNES](snes/README.md): `dkc_jungle`, a scene for the renderer to come
 
 # Building and running
 
 The games' memory dumps, taken from an emulator, are in `<game>/assets` (each system's README lists its files). Each system lists its games in `<system>/games.mk` (`GAMES += ...`), which the Makefile includes, and a new game's dumps in `<game>/assets` are committed like these (`.gitignore` ignores other `.bin` files). Building needs what zgal does (the Vulkan SDK, `glslc`, GLFW, GLM and Racket 8). The tools that take new dumps are in [`tools/dump`](tools/dump/README.md).
 
-Genesis and PC Engine scenes, one frame each from the game harness, go in `<system>/<scene>/assets`
-(`genesis/`, `pce/`), with the emulator's picture in `tests/reference/<scene>.png`:
+Genesis, PC Engine and SNES scenes, one frame each from the game harness, go in
+`<system>/<scene>/assets` (`genesis/`, `pce/`, `snes/`), with the emulator's picture in `tests/reference/<scene>.png`:
 [Importing a scene](tools/dump/README.md#importing-a-scene). The scene's program goes beside its
 `assets`, as `<system>/<scene>/<scene>.zgal`, and `<system>/games.mk` lists the scene's name.
 They are animated from the frames after theirs: Animation, for the [Genesis](genesis/README.md#animation)
