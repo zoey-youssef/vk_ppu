@@ -73,7 +73,7 @@ PCE_TEST = tests/pce/pce_background.zgal
 $(eval $(call zgal-program,$(PCE_TEST),$(OUT)/pce_background,pce_background))
 $(eval $(call zgal-web-program,$(PCE_TEST),$(OUT)/web/pce_background))
 
-# And the Super Nintendo's (tests/snes/backgrounds_test.py)
+# And the Super Nintendo's (tests/snes/backgrounds_test.py and sprites_test.py)
 SNES_TEST = tests/snes/snes_backgrounds.zgal
 $(eval $(call zgal-program,$(SNES_TEST),$(OUT)/snes_backgrounds,snes_backgrounds))
 $(eval $(call zgal-web-program,$(SNES_TEST),$(OUT)/web/snes_backgrounds))
@@ -89,6 +89,7 @@ test: all $(OUT)/compare_screenshots $(OUT)/genesis_planes/genesis_planes $(OUT)
 	tests/pce/sprites_test.py $(OUT)/compare_screenshots native || status=1; \
 	tests/pce/animation_test.py $(OUT)/compare_screenshots native || status=1; \
 	tests/snes/backgrounds_test.py $(OUT)/compare_screenshots native || status=1; \
+	tests/snes/sprites_test.py $(OUT)/compare_screenshots native || status=1; \
 	tests/run_screenshot_tests.sh $(OUT)/compare_screenshots $(RECEIVED) $(CAPTURE_FRAMES) native $(GAMES) || status=1; \
 	exit $$status
 
@@ -103,6 +104,7 @@ test-web: web $(OUT)/compare_screenshots $(OUT)/web/genesis_planes $(OUT)/web/pc
 	tests/pce/sprites_test.py $(OUT)/compare_screenshots web || status=1; \
 	tests/pce/animation_test.py $(OUT)/compare_screenshots web || status=1; \
 	tests/snes/backgrounds_test.py $(OUT)/compare_screenshots web || status=1; \
+	tests/snes/sprites_test.py $(OUT)/compare_screenshots web || status=1; \
 	tests/run_screenshot_tests.sh $(OUT)/compare_screenshots $(OUT)/screenshots-web $(CAPTURE_FRAMES) web $(GAMES) || status=1; \
 	exit $$status
 

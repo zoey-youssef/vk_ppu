@@ -1,5 +1,5 @@
-;; Draws whatever Super Nintendo dump is in the assets directory beside it: backgrounds_test.py's
-;; program, which puts each of its cases there in turn.
+;; Draws whatever Super Nintendo dump is in the assets directory beside it: the program of
+;; backgrounds_test.py and sprites_test.py, which put each of their cases there in turn.
 
 (import "../../snes/snes.zgal")
 
@@ -11,6 +11,6 @@
     (paletteWrites paletteWrites)))
 
 (main SnesBackgrounds
-  (about "Draws the Super Nintendo dump in assets, for tests/snes/backgrounds_test.py")
+  (about "Draws the Super Nintendo dump in assets, for the tests in tests/snes")
   (flag paletteWrites "--palette-writes" "replay assets/cgram-writes.bin, which mustn't be empty")
   (capture captured))

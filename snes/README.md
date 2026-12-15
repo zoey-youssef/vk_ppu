@@ -1,21 +1,25 @@
 # Super Nintendo
 
 The Super Nintendo's picture processing unit (PPU), `snes/snes.zgal`, is a compute shader that draws
-a frame from the PPU's memory: VRAM, CGRAM (colours) and the registers each line was drawn with,
-loaded from the game harness's dumps as they are (the harness's
+a frame from the PPU's memory: VRAM, CGRAM (colours), OAM (the sprite table) and the registers each
+line was drawn with, loaded from the game harness's dumps as they are (the harness's
 [docs/dump.md](https://github.com/zoey-youssef/game-transformer-harness/blob/4594161ccd7c773e7d585401a7e9648130c1b240/docs/dump.md#super-nintendo)
-defines the files). It draws the backgrounds; sprites come next.
+defines the files).
 
-A frame is two passes:
+A frame is three passes:
 
 1. `LinePalettes`, one invocation a colour, works out the colours each line was drawn with: CGRAM,
    with the game's writes to it while the picture was drawn (`cgram-writes.bin`) replayed line by
    line, as many as `line-writes.bin` says the line had. A scene whose colours didn't change has
    `SamePalettes` instead, which gives every line CGRAM's, as ZGAL can't load an empty
    `cgram-writes.bin`: the scene's app says which (`paletteWrites`).
-2. `Ppu`, one invocation a pixel, draws the picture, in workgroups of 16 x 16 and without shared
-   memory. It finds each background's pixel, then the front-most opaque one on the main screen and
-   on the sub screen, by the mode's order of layers and priorities, and mixes them with colour math.
+2. `SelectLineSprites`, one invocation a line, picks the line's sprite tiles, 8 pixels each. It goes
+   through OAM from the front sprite until the line has 32 sprites, then back from the last of them
+   until it has 34 tiles, as the PPU does: past that limit it's the front sprites that lose tiles.
+3. `Ppu`, one invocation a pixel, draws the picture, in workgroups of 16 x 16 and without shared
+   memory. It finds each background's pixel and the front sprite's, then the front-most opaque one on
+   the main screen and on the sub screen, by the mode's order of layers and priorities, and mixes
+   them with colour math.
 
 Each line is drawn from its own row of `registers.bin`. The reference is Snes9x, whose pictures the
 scenes must match, and the PPU follows it where the two differ ([Snes9x's colour math](#snes9xs-colour-math)).
@@ -32,10 +36,6 @@ are imported from the harness's dumps ([Importing a scene](../tools/dump/README.
   (subtract the fixed colour, halved), and an HDMA gradient that writes a colour on 113 lines.
   `tools/dump/check-scene.py` redraws it exactly.
 
-Until the sprites are drawn, a scene's frame 1 is checked against the emulator's picture outside
-its sprites' pixels, which `tests/reference/<scene>.mask.png` marks
-([Tests](#tests)).
-
 ## Supported
 
 - Background modes 0, 1 (with or without BG3's priority tiles in front) and 3: 2, 4 and 8 bits a
@@ -44,32 +44,40 @@ its sprites' pixels, which `tests/reference/<scene>.mask.png` marks
   and 8 x 8 or 16 x 16 tiles (BGMODE's bits 4 to 7).
 - Each background's horizontal and vertical scroll, tile map and tiles' base, and the mode, all per
   line.
-- The main and sub screens (TM, TS), the two windows with their inversion and logic, per background
+- Sprites: the 8 pairs of sizes, their tiles' base and gap (OBSEL), flips, palettes, 4 priorities
+  among the backgrounds of each mode, X from -256 and Y wrapping to the top, and priority rotation
+  (OAMADD). Each line has at most 32 sprites and 34 of their tiles. As in Snes9x, a sprite at X -256
+  shows nothing but counts towards both, with its whole width. OBSEL and OAMADD are per line.
+- The main and sub screens (TM, TS), the two windows with their inversion and logic, per layer
   (TMW, TSW) and for colour math (the colour window), and colour math: adding or subtracting the sub
   screen or the fixed colour (COLDATA), halved or not, clipped to black or prevented by region, per
-  layer and the backdrop (CGWSEL, CGADSUB).
+  layer and the backdrop (CGWSEL, CGADSUB). Sprites with palettes 0 to 3 never take it.
 - The brightness (INIDISP) and forced blank, which is black.
 - Colour writes while the picture is drawn (HDMA gradients), replayed line by line.
 - Pictures of 224 lines.
 
 Only what `dkc_jungle` uses has been compared with a Snes9x picture: mode 1 with BG3's priority
 tiles in front, 8 x 8 tiles, 32 and 64-entry-wide maps, a halved subtraction of the fixed colour on
-BG2 at full brightness, and the HDMA colour writes. The rest (modes 0 and 3, 16 x 16 tiles,
-64-entry-tall maps, the windows, clipping and preventing colour math, colour math with the sub
-screen, adding, and the brightness) is checked only against `tools/dump/check-scene.py`'s redraw,
-which is itself matched to Snes9x on that one scene.
+BG2 at full brightness, the HDMA colour writes, and sprites of 8 x 8 and 16 x 16 pixels, some flipped
+horizontally, all at priority 3, with at most 11 sprites and 13 tiles on a line. The rest is checked
+only against `tools/dump/check-scene.py`'s redraw, which is itself matched to Snes9x on that one
+scene:
+
+- backgrounds: modes 0 and 3, 16 x 16 tiles and 64-entry-tall maps;
+- sprites: the other sizes and priorities, vertical flips, OBSEL's base and gap, the limits of 32
+  sprites and 34 tiles, priority rotation, and their window and colour math;
+- the windows, clipping and preventing colour math, colour math with the sub screen, adding, and the
+  brightness.
 
 ## Not supported
 
-- Sprites (SN2): OAM is in the dumps, but isn't read. Sprites' layers and windows are ignored, and
-  colour math never sees a sprite.
-- Mode 7 (SN5), and modes 2, 4, 5 and 6: a line in one of them shows no background, only the backdrop,
-  with its colour math.
+- Mode 7 (SN5), and modes 2, 4, 5 and 6: a line in one of them shows no background, only the sprites
+  and the backdrop, with their colour math.
 - Mosaic, offset-per-tile, direct colour (CGWSEL bit 0, in mode 3), high resolution and
-  pseudo-hires, interlace and 239-line pictures (a 239-row `registers.bin` doesn't load): those
-  register bits are ignored.
+  pseudo-hires, interlace (the sprites' too) and 239-line pictures (a 239-row `registers.bin` doesn't
+  load): those register bits are ignored.
 - VRAM and OAM writes while the picture is drawn (`vram-writes.bin`, `oam-writes.bin`): the
-  renderer reads VRAM as the display started, so a scene must have none.
+  renderer reads them as the display started, so a scene must have none.
 
 ## Snes9x's colour math
 
@@ -93,12 +101,14 @@ redraw ([Tests](#tests)) catches it.
 on the CPU:
 
 - Each scene's frame 1 against the emulator's picture (`tests/reference/<scene>.png`), at its
-  tolerance and outside its mask: every pixel where one of the scene's sprites is opaque, drawn with
-  `tools/dump/check-scene.py`'s sprite code. `tests/snes/backgrounds_test.py --write-masks` writes
-  them, and `--check-masks`, which `make test-scripts` runs, checks that each one is exactly that.
+  tolerance.
 - `tests/snes/backgrounds_test.py` draws the scenes with their sprites off, and random memory under
   each mode, with tile sizes, tile maps and scrolls that change every line, the layers on and off,
   windows, colour math with random settings and brightness, forced blank, the modes not drawn, and
-  colour writes. It compares each with `tools/dump/check-scene.py`'s redraw on the CPU, exactly. The
-  expected and received pictures are in `build/screenshots/snes_backgrounds` (`build/screenshots-web`
-  for the web).
+  colour writes. It compares each with `tools/dump/check-scene.py`'s redraw on the CPU, exactly.
+- `tests/snes/sprites_test.py` does the same for the whole scenes, and for made-up sprite tables: every
+  size and flip, priorities in each mode, both limits, priority rotation, tile addresses that change
+  by line, the picture's edges, the sprites on each screen and in their window, and colour math.
+
+The expected and received pictures of both tests are in `build/screenshots/snes_backgrounds`
+(`build/screenshots-web` for the web).

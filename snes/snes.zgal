@@ -4,10 +4,10 @@
 ;; reference is Snes9x, whose pictures the scenes must match, colour math's rounding included.
 ;; README.md lists what is supported.
 ;;
-;; Two passes: LinePalettes works out the colours each line was drawn with, replaying the game's
-;; writes to CGRAM while the picture was drawn (an HDMA gradient, say), and Ppu draws the picture.
-;; Each of Ppu's invocations draws one pixel on its own, without shared memory, from the registers
-;; its line was drawn with. Sprites aren't drawn yet.
+;; Three passes: LinePalettes works out the colours each line was drawn with, replaying the game's
+;; writes to CGRAM while the picture was drawn (an HDMA gradient, say), SelectLineSprites picks each
+;; line's sprites from the sprite table, and Ppu draws the picture. Each of Ppu's invocations draws
+;; one pixel on its own, without shared memory, from the registers its line was drawn with.
 
 ;; What every system's PPU shares: Show
 (import "../common/ppu.zgal")
@@ -20,10 +20,34 @@
 (struct Cgram
   (colors (array uint16 256)))
 ;; The sprite table: 128 sprites of 4 bytes (X, Y, tile, attributes), then 2 bits a sprite (X's bit 8
-;; and the size). Not drawn yet.
+;; and the size)
 (struct Oam
   (low (array uint8 512))
   (high (array uint8 32)))
+
+;; A sprite's attributes: its tile's bit 8 in bit 0, its palette in bits 1 to 3, its priority in bits
+;; 4 and 5, and its flips
+(define spriteFlipX #x40)
+(define spriteFlipY #x80)
+
+;; OBSEL's bits 5 to 7, the sprites' sizes: the small ones' width and height, then the large ones'
+(define spriteSizes
+  (array uint  8  8 16 16   8  8 32 32   8  8 64 64  16 16 32 32
+              16 16 64 64  32 32 64 64  16 32 32 64  16 32 32 32))
+
+;; One line of a sprite's tile, 8 pixels, which is how the PPU fetches and counts sprites
+(struct SpriteTile
+  (x int)            ; Its left pixel in the picture: outside it when negative
+  (address uint)     ; Its line's word of bit planes 0 and 1 in VRAM; planes 2 and 3 are 8 words on
+  (attributes uint)) ; The sprite's
+
+;; A line can have 32 sprites, and 34 of their tiles
+(define spriteLimit 32)
+(define tileLimit 34)
+;; A line's sprite tiles, back to front
+(struct LineSprites
+  (count uint)
+  (tiles (array SpriteTile 34)))
 
 ;; The registers a line was drawn with: the harness's 45 fields, each the last byte written to the
 ;; register unless the field's constant below says otherwise. They're an array so that a background's
@@ -33,6 +57,9 @@
 
 ;; LineRegisters.fields, by the harness's names
 (define regInidisp 0)  ; Bit 7 forced blank, bits 0 to 3 the brightness
+(define regObsel 1)    ; The sprites: bits 0 to 2 their tiles' base, 3 and 4 the gap to tiles 256 on, 5 to 7
+                       ; their sizes
+(define regOamadd 2)   ; Bit 15 priority rotation: the sprite in bits 1 to 7 is then the front one
 (define regBgmode 3)   ; Bits 0 to 2 the mode, bit 3 BG3 in front in mode 1, bits 4 to 7 16 x 16 tiles
 (define regBg1sc 5)    ; BGnSC: n - 1 more, for BG2 to BG4
 (define regBg12nba 9)  ; The tiles' base of BG1 (bits 0 to 3) and BG2 (4 to 7); BG34NBA after it
@@ -110,8 +137,98 @@
      (for ([y (range (uint 0) lineCount)])
        (write! (at (.colors (at palettes y)) color) (uint16 (at cgram.colors color)))))))
 
+;; Picks each line's sprite tiles, one invocation a line. The line has the first 32 sprites that cover
+;; it, from the front one on. The PPU fetches their tiles from the last of them to the first, so where
+;; there are more than 34 it's the front sprites that lose theirs.
+(compute-material SelectLineSprites
+  (workgroup 8)
+  (bindings
+   (oam (buffer Oam))
+   (registers (buffer Registers))
+   (lines (buffer-array LineSprites)))
+
+  (define (field [y : uint] [i : uint]) : uint
+    (at (.fields (at registers.lines y)) i))
+
+  ;; The sprite k places behind the line's front one: sprite 0, or OAMADD's with priority rotation
+  (define (spriteAt [y : uint] [k : uint]) : uint
+    (let* ([oamadd (field y regOamadd)])
+      (if (= (bitand oamadd #x8000) 0)
+          k
+          (bitand (+ (shr oamadd 1) k) 127))))
+
+  ;; The sprite's 2 bits of the high table: X's bit 8, and whether it's a large one
+  (define (highBits [sprite : uint]) : uint
+    (bitand (shr (at oam.high (/ sprite 4)) (* 2 (bitand sprite 3))) 3))
+
+  ;; The sprite's left column, -256 to 255
+  (define (spriteX [sprite : uint]) : int
+    (- (int (at oam.low (* sprite 4))) (int (shl (bitand (highBits sprite) 1) 8))))
+
+  ;; The sprite's width (dimension 0) or height (1) on line y
+  (define (spriteSize [y : uint] [sprite : uint] [dimension : uint]) : uint
+    (at spriteSizes (+ (* (shr (field y regObsel) 5) 4) (* (shr (highBits sprite) 1) 2) dimension)))
+
+  ;; The sprite's row on line y, which is past its height where it doesn't cover the line. Rows wrap
+  ;; at 256, so a sprite near the bottom comes back at the top.
+  (define (spriteRow [y : uint] [sprite : uint]) : uint
+    (bitand (- y (at oam.low (+ (* sprite 4) 1))) 255))
+
+  ;; Whether the sprite counts towards line y's 32: one wholly left of the picture doesn't, but one at
+  ;; X -256 does
+  (define (onLine [y : uint] [sprite : uint]) : bool
+    (let* ([x (spriteX sprite)])
+      (and (< (spriteRow y sprite) (spriteSize y sprite 1))
+           (or (> (+ x (int (spriteSize y sprite 0))) 0) (= x -256)))))
+
+  (compute
+   (let* ([y globalInvocationId.x])
+     (unless (< y lineCount) (return!))
+     (let* ([shown (not= (bitand (bitor (field y regTm) (field y regTs)) 16) 0)]
+            ;; end is one past the line's last sprite
+            [(end found)
+             (while ([k (uint 0)] [found (uint 0)])
+               (and shown (< k 128) (< found spriteLimit))
+               (values (+ k 1) (if (onLine y (spriteAt y k)) (+ found 1) found)))]
+            [obsel (field y regObsel)]
+            [(left count)
+             (while ([left end] [count (uint 0)])
+               (and (> left 0) (< count tileLimit))
+               (let* ([sprite (spriteAt y (- left 1))]
+                      [x (spriteX sprite)]
+                      [width (spriteSize y sprite 0)]
+                      [tile (uint (at oam.low (+ (* sprite 4) 2)))]
+                      [attributes (uint (at oam.low (+ (* sprite 4) 3)))]
+                      ;; A sprite taller than it's wide is flipped in two halves, each in its place
+                      [row (if (= (bitand attributes spriteFlipY) 0)
+                               (spriteRow y sprite)
+                               (bitxor (spriteRow y sprite) (- width 1)))]
+                      [base (+ (shl (bitand obsel 7) 13)
+                               (if (= (bitand attributes 1) 0)
+                                   (uint 0)
+                                   (shl (+ (bitand (shr obsel 3) 3) 1) 12)))]
+                      [columns (if (onLine y sprite) (/ width 8) (uint 0))])
+                 (values
+                  (- left 1)
+                  (fold ([count count]) ([column (range (uint 0) columns)])
+                    (let* ([tileX (+ x (int (* column 8)))])
+                      ;; Tiles outside the picture aren't fetched, but as in Snes9x, a sprite at X -256
+                      ;; takes all of its own from the line's 34, though none shows
+                      (if (and (or (= x -256) (and (> tileX -8) (< tileX 256))) (< count tileLimit))
+                          (let* ([across (if (= (bitand attributes spriteFlipX) 0)
+                                             column
+                                             (- columns 1 column))]
+                                 ;; Tiles are in rows of 16, and a sprite's wrap in both directions
+                                 [number (bitor (bitand (+ tile (shl (shr row 3) 4)) #xF0)
+                                                (bitand (+ tile across) 15))])
+                            (write! (at (.tiles (at lines y)) count)
+                                    (SpriteTile tileX (+ base (* number 16) (bitand row 7)) attributes))
+                            (+ count 1))
+                          count))))))])
+       (write! (.count (at lines y)) count)))))
+
 ;; The modes drawn (0, 1 and 3), as an order of the layers: 0 mode 0, 1 mode 1, 2 mode 1 with BG3's
-;; priority tiles in front, 3 mode 3, 4 any other mode, which draws no background
+;; priority tiles in front, 3 mode 3, 4 any other mode, which draws no background, only sprites
 (define (layerOrder [bgmode : uint]) : uint
   (let* ([mode (bitand bgmode 7)])
     (cond [(= mode 0) (uint 0)]
@@ -124,7 +241,7 @@
 (define backgroundBits (array uint 2 2 2 2  4 4 2 0  4 4 2 0  8 4 0 0  0 0 0 0))
 
 ;; Where each background's pixels are in each order, front to back, 8 entries an order: background n's
-;; without priority at 2n, with it at 2n + 1. The gaps are the sprites' 4 priorities (SN2), as in
+;; without priority at 2n, with it at 2n + 1. The gaps are the sprites' 4 priorities, as in
 ;;   mode 0:          S3 1H 2H S2 1L 2L S1 3H 4H S0 3L 4L
 ;;   mode 1:          S3 1H 2H S2 1L 2L S1 3H S0 3L
 ;;   mode 1, BG3 on:  3H S3 1H 2H S2 1L 2L S1 S0 3L
@@ -134,8 +251,13 @@
               4 1 5 2 9 7 15 15
               5 2 6 3 9 0 15 15
               5 1 7 3 15 15 15 15))
+;; And the sprites', by their priority, 4 entries an order
+(define spriteDepths
+  (array uint 9 6 3 0  8 6 3 0  8 7 4 1  6 4 2 0  3 2 1 0))
 (define noDepth 15)  ; Behind everything: the backdrop
-(define backdrop 5)  ; The layer number colour math gives the backdrop (0 to 3 are the backgrounds)
+;; The layers' numbers in TM, the windows and colour math: 0 to 3 are the backgrounds
+(define sprites 4)
+(define backdrop 5)
 
 ;; Draws the picture
 (compute-material Ppu
@@ -144,6 +266,7 @@
    (vram (buffer Vram))
    (palettes (buffer-array LinePalette))
    (registers (buffer Registers))
+   (lines (buffer-array LineSprites))
    (picture (storage-image)))
 
   ;; Line y's register field i
@@ -192,7 +315,36 @@
                         (if (= (bitand (field y regBgmode) 7) 0) (* n 32) (uint 0))))
                  (shl (bitand (shr entry 13) 1) 8)))))
 
-  ;; Whether x is in layer's window (layers 0 to 3, or backdrop: the colour window)
+  ;; The sprite tile's pixel at x: 0 where it's transparent or outside the tile, or its colour (128 and
+  ;; up) in bits 0 to 7 and its priority in bits 8 and 9
+  (define (tilePixel [tile : SpriteTile] [x : uint]) : uint
+    (let* ([offset (- (int x) tile.x)])
+      (if (or (< offset 0) (>= offset 8))
+          (uint 0)
+          (let* ([bit (uint (if (= (bitand tile.attributes spriteFlipX) 0) (- 7 offset) offset))]
+                 [low (shr (at vram.words (bitand tile.address #x7FFF)) bit)]
+                 [high (shr (at vram.words (bitand (+ tile.address 8) #x7FFF)) bit)]
+                 [value (bitor (bitand low 1)
+                               (bitand (shr low 7) 2)
+                               (shl (bitand high 1) 2)
+                               (shl (bitand (shr high 8) 1) 3))])
+            (if (= value 0)
+                (uint 0)
+                (bitor 128
+                       (shl (bitand (shr tile.attributes 1) 7) 4)
+                       value
+                       (shl (bitand (shr tile.attributes 4) 3) 8)))))))
+
+  ;; The pixel of the front one of line y's sprites that is opaque at x, whatever its priority: a
+  ;; sprite behind a background still hides the sprites behind it
+  (define (spritesPixel [y : uint] [x : uint]) : uint
+    (let* ([(left pixel)
+            (while ([left (.count (at lines y))] [pixel (uint 0)])
+              (and (> left 0) (= pixel 0))
+              (values (- left 1) (tilePixel (at (.tiles (at lines y)) (- left 1)) x)))])
+      pixel))
+
+  ;; Whether x is in layer's window (a background's, sprites', or backdrop's: the colour window)
   (define (inWindow [y : uint] [layer : uint] [x : uint]) : bool
     (let* ([select (bitand (shr (field y (+ regW12sel (/ layer 2))) (* 4 (bitand layer 1))) 15)]
            [logic (if (< layer 4)
@@ -213,30 +365,38 @@
             [two b]
             [else #f])))
 
-  ;; Where background n's pixel is in the screen's order, or noDepth where it's transparent, not on
-  ;; the screen (enabled, TM or TS), or hidden by its window (windowed, TMW or TSW)
+  ;; Whether the layer is on a screen at x: enabled (TM or TS), and not hidden by its window (windowed,
+  ;; TMW or TSW)
+  (define (onScreen [y : uint] [layer : uint] [enabled : uint] [windowed : uint] [x : uint]) : bool
+    (and (not= (bitand (shr enabled layer) 1) 0)
+         (not (and (not= (bitand (shr windowed layer) 1) 0) (inWindow y layer x)))))
+
+  ;; Where background n's pixel is in the screen's order, or noDepth where it's transparent or not on
+  ;; the screen
   (define (depth [y : uint] [order : uint] [n : uint] [pixel : uint] [enabled : uint] [windowed : uint]
                  [x : uint]) : uint
-    (if (or (= pixel 0)
-            (= (bitand (shr enabled n) 1) 0)
-            (and (not= (bitand (shr windowed n) 1) 0) (inWindow y n x)))
-        (uint noDepth)
-        (at layerDepths (+ (* order 8) (* n 2) (shr pixel 8)))))
+    (if (and (not= pixel 0) (onScreen y n enabled windowed x))
+        (at layerDepths (+ (* order 8) (* n 2) (shr pixel 8)))
+        (uint noDepth)))
 
   ;; The front pixel of a screen: its colour in bits 0 to 7 and its layer (backdrop for colour 0
-  ;; behind every layer) from bit 8
+  ;; behind every layer) from bit 8. p0 to p3 are the backgrounds' pixels, and p4 the sprites'.
   (define (screenPixel [y : uint] [order : uint] [enabled : uint] [windowed : uint] [x : uint]
-                       [p0 : uint] [p1 : uint] [p2 : uint] [p3 : uint]) : uint
+                       [p0 : uint] [p1 : uint] [p2 : uint] [p3 : uint] [p4 : uint]) : uint
     (let* ([d0 (depth y order 0 p0 enabled windowed x)]
            [d1 (depth y order 1 p1 enabled windowed x)]
            [d2 (depth y order 2 p2 enabled windowed x)]
            [d3 (depth y order 3 p3 enabled windowed x)]
-           [front (min (min d0 d1) (min d2 d3))])
+           [d4 (if (and (not= p4 0) (onScreen y sprites enabled windowed x))
+                   (at spriteDepths (+ (* order 4) (shr p4 8)))
+                   (uint noDepth))]
+           [front (min (min (min d0 d1) (min d2 d3)) d4)])
       (cond [(= front noDepth) (shl (uint backdrop) 8)]
             [(= front d0) (bitand p0 255)]
             [(= front d1) (bitor (bitand p1 255) (shl (uint 1) 8))]
             [(= front d2) (bitor (bitand p2 255) (shl (uint 2) 8))]
-            [else (bitor (bitand p3 255) (shl (uint 3) 8))])))
+            [(= front d3) (bitor (bitand p3 255) (shl (uint 3) 8))]
+            [else (bitor (bitand p4 255) (shl (uint sprites) 8))])))
 
   ;; A colour word's 5-bit channels, dimmed to the brightness as Snes9x does: each rounded
   (define (dimmed [word : uint] [brightness : uint]) : uvec3
@@ -273,8 +433,9 @@
                 [p1 (pixelOf y order 1 shown x)]
                 [p2 (pixelOf y order 2 shown x)]
                 [p3 (pixelOf y order 3 shown x)]
-                [mainPixel (screenPixel y order (field y regTm) (field y regTmw) x p0 p1 p2 p3)]
-                [subPixel (screenPixel y order (field y regTs) (field y regTsw) x p0 p1 p2 p3)]
+                [p4 (spritesPixel y x)]
+                [mainPixel (screenPixel y order (field y regTm) (field y regTmw) x p0 p1 p2 p3 p4)]
+                [subPixel (screenPixel y order (field y regTs) (field y regTsw) x p0 p1 p2 p3 p4)]
                 [brightness (bitand (field y regInidisp) 15)]
                 [cgwsel (field y regCgwsel)]
                 [cgadsub (field y regCgadsub)]
@@ -283,7 +444,9 @@
                 [mainColor (if clip
                                (uvec3 0)
                                (dimmed (at (.colors (at palettes y)) (bitand mainPixel 255)) brightness))]
+                ;; Sprites with palettes 0 to 3 (colours 128 to 191) never take colour math
                 [math (and (not= (bitand (shr cgadsub (shr mainPixel 8)) 1) 0)
+                           (or (not= (shr mainPixel 8) sprites) (>= (bitand mainPixel 255) 192))
                            (not (inRegion (bitand (shr cgwsel 4) 3) colorWindow)))]
                 [fixedColor (dimmed (field y regColdata) brightness)]
                 ;; With CGWSEL's bit 1, the sub screen, or the fixed colour where it shows the
@@ -314,10 +477,12 @@
   (parameter paletteWrites bool)
   (buffer-file vram Vram "vram.bin")
   (buffer-file cgram Cgram "cgram.bin")
+  (buffer-file oam Oam "oam.bin")
   (buffer-file registers Registers "registers.bin")
   (buffer-file writes MemoryWrite "cgram-writes.bin" #:when paletteWrites)
   (buffer-file counts WritesPerLine "line-writes.bin" #:when paletteWrites)
   (buffer palettes LinePalette 224 #:frames per-frame)
+  (buffer lines LineSprites 224 #:frames per-frame)
   (image picture rgba8 (fixed 256 224) #:frames per-frame)
   (sampler nearest #:filter nearest)
   ;; Shown in a window; headless, the capture reads the picture
@@ -325,11 +490,13 @@
 
   (material replaying LinePalettes cgram writes counts palettes #:invocations (256) #:when paletteWrites)
   (material copying SamePalettes cgram palettes #:invocations (256) #:when (not paletteWrites))
-  (material ppu Ppu vram palettes registers picture #:invocations (256 224))
+  (material selecting SelectLineSprites oam registers lines #:invocations (224))
+  (material ppu Ppu vram palettes registers lines picture #:invocations (256 224))
   (material showing Show picture (pictureSampler nearest) #:when (not headless))
 
   (dispatch replay replaying #:when paletteWrites)
   (dispatch copy copying #:when (not paletteWrites))
+  (dispatch selectSprites selecting)
   (dispatch render ppu)
   (draw show screen showing 3 #:when (not headless))
   (readback captured picture #:when capture))

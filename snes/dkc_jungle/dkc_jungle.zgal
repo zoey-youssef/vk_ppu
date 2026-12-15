@@ -1,5 +1,5 @@
 ;; Donkey Kong Country: the first jungle level, scrolling right (assets/info.txt names the recording
-;; and the frame). Its backgrounds only: sprites aren't drawn yet.
+;; and the frame).
 ;;
 ;;     dkc_jungle                                             in a window
 ;;     dkc_jungle --capture-frames 1,2,60 --capture DIR       those frames headless, as DIR/<frame>.png

@@ -11,9 +11,9 @@ drawn, 8 x 8 and 16 x 16 tiles, every tile map size, the windows, colour math an
 and colours written while the picture is drawn. The scenes are drawn too, with their sprites turned
 off. Each case is drawn by the snes_backgrounds program, with validation, and must match every pixel
 of tools/dump/check-scene.py's redraw, which is written apart from the shader and matches Snes9x on
-the scenes. Sprites are off in every case, as the renderer doesn't draw them yet. The redraw refuses
-the modes the renderer doesn't draw, whose case builds the expected picture from a redraw of what
-the renderer draws instead: see unsupported_modes().
+the scenes. Sprites are off in every case: sprites_test.py draws them. The redraw refuses the modes
+the renderer doesn't draw, whose case builds the expected picture from a redraw of what the renderer
+draws instead: see unsupported_modes().
 
 A scene's mask is every pixel where one of its sprites is opaque, drawn with check-scene.py's sprite
 code: the reference check leaves them out until the renderer draws sprites (SN2).

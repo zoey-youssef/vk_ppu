@@ -1,8 +1,7 @@
 # ppu
 
 Retro picture processing units as Vulkan compute pipelines, written in ZGAL (zgal, the
-`external/zgal` submodule). The NES, the Genesis, the PC Engine and the SNES (its backgrounds so
-far).
+`external/zgal` submodule). The NES, the Genesis, the PC Engine and the SNES.
 
 ## Build and test
 
