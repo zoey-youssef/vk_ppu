@@ -32,23 +32,32 @@ Snes9x, whose pictures the scenes must match, and the PPU follows it where the t
 
 Listed in `snes/games.mk`. A scene is a frame of a game, whose dump is in `snes/<scene>/assets`, with
 the emulator's picture in `tests/reference/<scene>.png`, and the 119 frames after it, in
-`assets/animation`. Its program, `snes/<scene>/<scene>.zgal`, runs its game's app (`snes/dkc.zgal`):
-`SnesGraph`, with the scene's palette writes or not, and the game's clock. After the last frame it
-starts again from the first, with a visible jump. Scenes are imported from the harness's dumps
-([Importing a scene](../tools/dump/README.md#importing-a-scene)).
+`assets/animation`. Its program, `snes/<scene>/<scene>.zgal`, runs its game's app (`snes/dkc.zgal`,
+`snes/fzero.zgal`): `SnesGraph`, with the scene's palette writes or not, and the game's clock. After
+the last frame it starts again from the first, with a visible jump. Scenes are imported from the
+harness's dumps ([Importing a scene](../tools/dump/README.md#importing-a-scene)).
 
 - `dkc_jungle`: Donkey Kong Country's first jungle level, scrolling to the right, with Donkey Kong
   and a Kremling. Background mode 1, with BG3's priority tiles in front, colour math on BG2
   (subtract the fixed colour, halved), and an HDMA gradient that writes a colour on 113 lines.
   `tools/dump/check-scene.py` redraws it exactly.
+- `fzero_mute_city`: F-Zero's first track, Mute City I, with the player's car following a rival's round
+  a corner that turns the track by some 110 degrees. The sky and the skyline are background mode 1, in
+  the top 47 lines, and the track below them is Mode 7, whose matrix changes on most lines. In the
+  colour window, colour math adds the fixed colour for the red of the power bar and a haze at the
+  horizon, and subtracts it for the shadow of the player's car. `tools/dump/check-scene.py` redraws it
+  exactly.
 
 ## Animation
 
-`dkc_jungle` is animated from dumps of the game's own frames, none by hand: the scene's, then the ones
-after it. Between frames the game scrolls the three backgrounds (BG3 in 4 bands down the
-picture), moves its sprites, and writes their tiles, columns of the level and a sprite palette. The dumps hold
-all of it, so every frame can be checked against the emulator's picture: all 120 match it exactly, at
-5 bits a channel ([Snes9x's colour math](#snes9xs-colour-math)).
+The scenes are animated from dumps of the games' own frames, none by hand: the scene's, then the ones
+after it. Between `dkc_jungle`'s frames the game scrolls the three backgrounds (BG3 in 4 bands down
+the picture), moves its sprites, and writes their tiles, columns of the level and a sprite palette.
+Between `fzero_mute_city`'s it turns Mode 7's matrix, moves its centre and scroll, scrolls the
+skyline, moves its sprites, and writes their tiles, some colours and the part of the track that comes
+into Mode 7's map. The dumps hold all of it, so every frame can be checked against the emulator's
+picture: all 120 of each scene match it exactly, at 5 bits a channel ([Snes9x's colour
+math](#snes9xs-colour-math)).
 
 `assets/animation` holds only what changes from frame to frame, in little-endian files
 that the shader reads as they are:
@@ -79,14 +88,16 @@ for f in $(seq 4150 4269); do gth dump DATA_DIR RECORDING --frame $f --out DUMPS
 tools/animation/import-animation.py dkc_jungle DUMPS_DIR
 ```
 
-The dumps must be `perLine=yes`. They then say what each line was drawn with, so the import has no late
-writes to undo, as it does on the other systems. It refuses a frame that writes VRAM or OAM while its
-picture is drawn, or that is in high resolution, and an animation where no block of memory changes, or
-no register and no colour down the picture, as ZGAL can't load an empty file. It takes what
-`tools/dump/check-scene.py` draws, which has mosaic: the renderer doesn't draw that
-([Not supported](#not-supported)).
+The dumps must be `perLine=yes`. They then say what each line was drawn with, so the import has no
+late writes to undo, as it does on the other systems. It refuses a frame that writes VRAM or OAM while
+its picture is drawn, or that is in high resolution, and an animation where no block of memory
+changes, or no register and no colour down the picture, as ZGAL can't load an empty file. It takes
+what `tools/dump/check-scene.py` draws, which has mosaic: the renderer doesn't draw that ([Not
+supported](#not-supported)).
 
-The files grow with the number of frames: `dkc_jungle`'s 120 take 121 KB, most of it tiles and OAM.
+The files grow with the number of frames. `dkc_jungle`'s 120 take 121 KB, most of it tiles and OAM.
+`fzero_mute_city`'s take 597 KB: 343 KB are `changes.bin`, as Mode 7's matrix changes on up to 160
+lines of a frame and no two frames have the same registers.
 
 ## Supported
 
@@ -113,27 +124,28 @@ The files grow with the number of frames: `dkc_jungle`'s 120 take 121 KB, most o
 - Colour writes while the picture is drawn (HDMA gradients), replayed line by line.
 - Pictures of 224 lines.
 
-Only what `dkc_jungle`'s 120 frames use has been compared with Snes9x's pictures: mode 1 with BG3's
-priority tiles in front, 8 x 8 tiles, 32 and 64-entry-wide maps, a halved subtraction of the fixed
-colour on BG2 at full brightness, the HDMA colour writes, and sprites of 8 x 8 and 16 x 16 pixels,
-some flipped horizontally, all at priority 3, with at most 22 sprites and 27 tiles on a line. The
-rest is checked only against `tools/dump/check-scene.py`'s redraw. That is itself matched to Snes9x, on
-that scene and on 1000 generated ROMs, 200 in each of modes 0, 1, 1 with BG3 in front, 3 and 7, with
-random memory and registers
-([Checking the SNES redraw against Snes9x](../tools/dump/README.md#checking-the-snes-redraw-against-snes9x)).
-What only those back:
+Only what the scenes' 240 frames use has been compared with Snes9x's pictures: mode 1 with BG3's
+priority tiles in front, 8 x 8 tiles, 32 and 64-entry-wide maps, Mode 7 without flips on a map that
+wraps, below mode 1 and with a matrix that changes on most lines, a halved subtraction of the fixed
+colour on BG2, adding and subtracting it in the colour window, at full brightness, the HDMA colour
+writes, and sprites of 8 x 8 and 16 x 16 pixels, some flipped horizontally, all at priority 3, with at
+most 22 sprites and 27 tiles on a line. The rest is checked only against `tools/dump/check-scene.py`'s
+redraw. That is itself matched to Snes9x, on the scenes and on 1000 generated ROMs, 200 in each of
+modes 0, 1, 1 with BG3 in front, 3 and 7, with random memory and registers ([Checking the SNES redraw
+against Snes9x](../tools/dump/README.md#checking-the-snes-redraw-against-snes9x)). What only those
+back:
 
-- Mode 7, though no ROM changes its registers from line to line;
+- Mode 7's flips, and what's outside its map but the map again;
 - backgrounds: modes 0 and 3, 16 x 16 tiles and 64-entry-tall maps;
 - sprites: the other sizes and priorities, vertical flips, OBSEL's base and gap, the limits of 32
   sprites and 34 tiles, priority rotation, and their window and colour math;
-- the windows, clipping and preventing colour math, colour math with the sub screen, adding, and the
+- the layers' windows, clipping to black, colour math with the sub screen, halved sums, and the
   brightness.
 
 ## Not supported
 
-- Modes 2, 4, 5 and 6: a line in one of them shows no background, only the sprites
-  and the backdrop, with their colour math.
+- Modes 2, 4, 5 and 6: a line in one of them shows no background, only the sprites and the backdrop,
+  with their colour math.
 - Mode 7's second background (EXTBG, SETINI's bit 6), which is ignored.
 - Mosaic, offset-per-tile, direct colour (CGWSEL bit 0, in modes 3 and 7), high resolution and
   pseudo-hires, interlace (the sprites' too) and 239-line pictures (a 239-row `registers.bin` doesn't
@@ -150,11 +162,13 @@ which carries into a halved sum where both greens are 16 or more. The renderer d
 harness's docs/dump.md, "Super Nintendo", has all but the carry), so it can be a level of 31 off the
 hardware in fades, halved differences and halved sums, where it matches Snes9x.
 
-The renderer doesn't keep the sixth bit in its result, as Snes9x does. The pictures agree at 5 bits a channel, so a scene's reference check has a tolerance of 4
-(`tests/reference/<scene>.tolerance`): the largest difference the sixth bit makes once widened to
-8 bits. Widened 5-bit levels are 8 or more apart, but near either end of the range a green level one
-off, in the sixth bit's direction, can still be within 4 of Snes9x's (its green 3 is 12, our level 2
-is 16), so the reference check can miss it. The exact comparison with `tools/dump/check-scene.py`'s
+The renderer doesn't keep the sixth bit in its result, as Snes9x does. The pictures agree at 5 bits a
+channel, so a scene's reference check has a tolerance (`tests/reference/<scene>.tolerance`), the
+largest difference the sixth bit makes in it once widened to 8 bits: 4 in `dkc_jungle`, after a halved
+subtraction, and 2 in `fzero_mute_city`, which halves nothing, so that the sixth bit is always the top
+one's copy. Widened 5-bit levels are 8 or more apart, but near either end of the range a green level
+one off, in the sixth bit's direction, can still be within 4 of Snes9x's (its green 3 is 12, our level
+2 is 16), so the reference check can miss it. The exact comparison with `tools/dump/check-scene.py`'s
 redraw ([Tests](#tests)) catches it.
 
 ## Mode 7's mirrored lines

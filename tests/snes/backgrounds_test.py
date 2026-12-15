@@ -3,16 +3,16 @@
 
     tests/snes/backgrounds_test.py COMPARE native|web     run from the repository root, by make
 
-The committed scene uses one mode, no windows and one kind of colour math, so the cases here are
-random video memory (from a fixed seed) under registers that change from line to line: each mode
-drawn, 8 x 8 and 16 x 16 tiles, every tile map size, Mode 7's matrix, flips and what's outside its
-map, the windows, colour math and the brightness, and colours written while the picture is drawn.
-The scenes are drawn too, with their sprites turned off. Each case is drawn by the snes_backgrounds
-program, with validation, and must match every pixel of tools/dump/check-scene.py's redraw, which is
-written apart from the shader and matches Snes9x on the scenes and on generated ROMs. Sprites are
-off in every case: sprites_test.py draws them. The redraw refuses the modes the renderer doesn't
-draw, whose case builds the expected picture from a redraw of what the renderer draws instead: see
-unsupported_modes().
+The committed scenes use two modes (1 and 7), one window, for colour math alone, and the fixed
+colour, added or subtracted, so the cases here are random video memory (from a fixed seed) under
+registers that change from line to line: each mode drawn, 8 x 8 and 16 x 16 tiles, every tile map
+size, Mode 7's matrix, flips and what's outside its map, the windows, colour math and the
+brightness, and colours written while the picture is drawn. The scenes are drawn too, with their
+sprites turned off. Each case is drawn by the snes_backgrounds program, with validation, and must
+match every pixel of tools/dump/check-scene.py's redraw, which is written apart from the shader and
+matches Snes9x on the scenes and on generated ROMs. Sprites are off in every case: sprites_test.py
+draws them. The redraw refuses the modes the renderer doesn't draw, whose case builds the expected
+picture from a redraw of what the renderer draws instead: see unsupported_modes().
 
 Exits 1 if a case fails.
 """

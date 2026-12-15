@@ -1,0 +1,3 @@
+recording=fzero-race.gthrec
+frames=2146-2265
+differentPixels=

@@ -1,0 +1,13 @@
+;; F-Zero: a race on Mute City I, through a corner behind a rival's car, from the harness's dumps of 120
+;; frames in a row (assets/animation/info.txt names the recording and the frames).
+;;
+;;     fzero_mute_city                                             in a window
+;;     fzero_mute_city --capture-frames 1,2,60 --capture DIR       those frames headless, as DIR/<frame>.png
+
+(import "../fzero.zgal")
+
+(main Fzero
+  (about "F-Zero's Mute City on a Super Nintendo PPU written as a compute shader")
+  (window "fzero_mute_city" 256 224)
+  (timestep #:max 1/30 #:fixed 1/60)
+  (capture captured))

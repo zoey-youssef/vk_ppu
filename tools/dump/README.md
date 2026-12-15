@@ -109,8 +109,8 @@ emulator's picture of it.
    clipping, halving, sprite palettes 0-3), and the 34-tile limit with sprites at X -256, worked
    out from Snes9x's source. Mosaic outside Mode 7, the 32-sprite limit, adding the sub screen and
    clipping to black have no test of their own: only the recording's frames and the ROMs cover
-   them. Nothing in CI compares them with Snes9x: `dkc_jungle` uses none of them (its lines have
-   at most 11 sprites and 13 tiles, and its animation's 22 and 27).
+   them. Nothing in CI compares them with Snes9x: the scenes use none of them (their lines have at
+   most 22 sprites and 27 tiles).
 4. Import it under a scene id, `<game>_<scene>` in lower-case letters, digits and underscores:
 
    ```sh
