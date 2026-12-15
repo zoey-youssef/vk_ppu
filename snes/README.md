@@ -36,6 +36,40 @@ are imported from the harness's dumps ([Importing a scene](../tools/dump/README.
   (subtract the fixed colour, halved), and an HDMA gradient that writes a colour on 113 lines.
   `tools/dump/check-scene.py` redraws it exactly.
 
+## Animation
+
+`tools/animation/import-animation.py` makes a scene's animation from dumps of the game's own frames:
+the scene's, then the ones after it. The renderer doesn't draw it yet. `assets/animation` holds only what changes from frame to frame, in little-endian files
+that the shader reads as they are:
+
+| File | Contents |
+|---|---|
+| `blocks.bin` | The number of frames and of changing blocks of 32 bytes (32 bits each), then the blocks' numbers (2082 of 16 bits, of which the first ones are used). Blocks 0 to 2047 are VRAM's, 2048 to 2063 CGRAM's and 2064 to 2080 OAM's |
+| `contents.bin` | Every different 32 bytes that those blocks hold |
+| `picks.bin` | For each frame, which of `contents.bin` each changing block holds (16 bits each) |
+| `changes.bin` | Lists of changes down the picture, each in the order of their lines: the line, the register field (its number in a row of `registers.bin`) or the colour, and the value it has from that line on (16 bits each) |
+| `frames.bin` | For each frame, where its two lists in `changes.bin` start and end (4 numbers of 32 bits): the registers', then the colours'. Frames with the same list share it |
+| `info.txt` | The recording, its frames, and which frames (from 1) differ from the emulator's picture, as `frame:pixels` |
+
+The registers' list has every field that changes over the animation, from line 0, and again at each
+line where it changes. The colours' list has the colours that the game wrote while the picture was
+drawn (an HDMA gradient), each from the first line drawn with it, over the frame's CGRAM.
+
+To animate a scene, [import it](../tools/dump/README.md#importing-a-scene), then dump its frame again and
+the ones after it, outside this repository, each into a directory named by its number, and import those:
+
+```sh
+for f in $(seq 4150 4269); do gth dump DATA_DIR RECORDING --frame $f --out DUMPS_DIR/$f; done
+tools/animation/import-animation.py dkc_jungle DUMPS_DIR
+```
+
+The dumps must be `perLine=yes`. They then say what each line was drawn with, so the import has no late
+writes to undo, as it does on the other systems. It refuses a frame that writes VRAM or OAM while its
+picture is drawn, or that is in high resolution, and an animation where no block of memory changes, or
+no register and no colour down the picture, as ZGAL can't load an empty file. It takes what
+`tools/dump/check-scene.py` draws, which has Mode 7 and mosaic: the renderer doesn't draw those yet
+([Not supported](#not-supported)).
+
 ## Supported
 
 - Background modes 0, 1 (with or without BG3's priority tiles in front) and 3: 2, 4 and 8 bits a

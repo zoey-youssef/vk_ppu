@@ -47,9 +47,16 @@ their scenes' frames must not write memory while they are drawn (their `*-writes
 until they apply the writes. SNES scenes may have colour writes, which the SNES renderer replays line
 by line, as `dkc_jungle`'s HDMA colour gradient needs, but no VRAM or OAM writes yet
 ([snes/README.md](../../snes/README.md)).
-`import-animation.py` takes a `perLine=yes` dump only when nothing changed while it was drawn
-(no writes, and on Genesis every line's registers those of `registers.bin`): it holds the memory as
-each frame ended.
+
+`import-animation.py` makes a scene's animation from dumps of its frame and the ones after it. What
+it takes depends on the system:
+
+- Genesis and PC Engine: it holds the memory as each frame ended, so it takes `perLine=no` dumps,
+  and `perLine=yes` ones only when nothing changed while the picture was drawn (no writes, and on
+  Genesis every line's registers those of `registers.bin`).
+- SNES: `perLine=yes` dumps only. It holds each line's registers and the colours written while the
+  picture was drawn (`cgram-writes.bin`), and refuses VRAM and OAM writes while it was drawn, as
+  well as high-resolution frames and the registers that `check-scene.py` refuses.
 
 `tools/dump/test/harness-check.sh` checks it in CI ("Checking `gth dump`" below).
 
@@ -190,8 +197,9 @@ inputs, caches or artifacts): they stay in a folder of their own outside the rep
 tools on test ROMs written for them (`test/`) and on made-up files. What a game's scene commits
 is what the dump tools write from them: the frame's video memory, its registers and the
 emulator's screenshot. An animated scene ([Genesis](../../genesis/README.md#animation),
-[PC Engine](../../pce/README.md#animation)) also commits the video memory, colours and sprites that
-change in the frames after it, and their registers or scrolls. Emulator
+[PC Engine](../../pce/README.md#animation), [SNES](../../snes/README.md#animation)) also commits the
+video memory, colours and sprites that change in the frames after it, and their registers or
+scrolls. Emulator
 cores are built or downloaded from their own projects, pinned (Mesen by its release's checksum,
 Genesis Plus GX by its commit, the harness's cores by the SHA-256 in its `cores.lock`), and only
 run, never copied in.

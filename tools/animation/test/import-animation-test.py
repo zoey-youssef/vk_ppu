@@ -25,7 +25,7 @@ spec.loader.exec_module(tool)
 tool.ProcessPoolExecutor = ThreadPoolExecutor
 
 FIRST = 100
-WIDTH = 256  # Of both systems' pictures
+WIDTH = 256  # Of every system's pictures
 HEIGHT = 224
 PCE_HEIGHT = 242
 PLANE_B, SPRITES, SCROLLS = 0x2000, 0x3000, 0x3800
@@ -360,6 +360,164 @@ class ImportPcEngine(Case):
         self.write([pce_memory(), second])
         (self.dumps / str(FIRST + 1) / "registers.bin").write_bytes(second["registers.bin"][32:])
         self.refuses("registers.bin isn't 7744 bytes")
+
+
+SNES_HEIGHT = 224
+SNES_FIELDS = tool.check_scene.SNES_FIELDS
+
+
+def snes_tile(colour):
+    """A SNES tile of one colour: its bit planes 0 and 1, then 2 and 3."""
+    planes = [0xFF if colour >> n & 1 else 0 for n in range(4)]
+    return bytes(planes[:2] * 8 + planes[2:] * 8)
+
+
+def snes_memory(writes=(), counts=lambda line: 0, **fields):
+    """A SNES frame in mode 1. BG1 shows tile 0x101 in its second row and 0x102 in its fourth, over
+    tile 0x100, which is empty, and the first sprite is tile 0x103, at (40, 100). `writes` are the
+    (colour, value) written while it's drawn, the first counts(line) of them before the line, and
+    `fields` are registers, as values or functions of the line."""
+    vram = bytearray(65536)
+    for row in range(32):
+        number = {1: 0x101, 3: 0x102}.get(row, 0x100)
+        vram[row * 64 : (row + 1) * 64] = words(*[number] * 32)
+    vram[0x101 * 32 : 0x104 * 32] = snes_tile(1) + snes_tile(2) + snes_tile(3)
+    oam = bytearray(bytes([0, 240, 0, 0]) * 128 + bytes(32))
+    oam[:4] = bytes([40, 100, 3, 0x31])
+    values = {"INIDISP": 15, "BGMODE": 1, "TM": 0x11, **fields}
+    fields = [values.get(name, 0) for name in SNES_FIELDS]
+    rows = [
+        words(*(value(line) if callable(value) else value for value in fields))
+        for line in range(SNES_HEIGHT)
+    ]
+    return {
+        "vram.bin": vram,
+        "cgram.bin": bytearray(words(*(i * 37 for i in range(256)))),
+        "oam.bin": oam,
+        "registers.bin": b"".join(rows),
+        "cgram-writes.bin": b"".join(words(9, 280, *write) for write in writes),
+        "vram-writes.bin": b"",
+        "oam-writes.bin": b"",
+        "line-writes.bin": b"".join(words(counts(line), 0, 0, 0) for line in range(SNES_HEIGHT)),
+    }
+
+
+class ImportSnes(Case):
+    console, directory, height = "SNES", "snes", SNES_HEIGHT
+
+    def info(self, frame):
+        """With the counts of the writes that the dump's files have."""
+        more = "rows=224\nrowBytes=90\n"
+        for key, name in (("paletteWrites", "cgram"), ("vramWrites", "vram"), ("oamWrites", "oam")):
+            more += f"{key}={(self.dumps / str(frame) / f'{name}-writes.bin').stat().st_size // 8}\n"
+        text = INFO.format(frame=frame, console=self.console, height=self.height, more=more)
+        return text.replace("perLine=no", "perLine=yes")
+
+    def changes(self, index):
+        """A frame's two lists of (line, register's name or colour, value)."""
+        ranges = struct.unpack_from("<4I", (self.out / "frames.bin").read_bytes(), index * 16)
+        changes = list(struct.iter_unpack("<3H", (self.out / "changes.bin").read_bytes()))
+        registers, colours = changes[ranges[0] : ranges[1]], changes[ranges[2] : ranges[3]]
+        return [(line, SNES_FIELDS[field], value) for line, field, value in registers], colours
+
+    def test_holds_what_changes(self):
+        """A tile, a colour and OAM's two tables, which are blocks of VRAM, CGRAM and OAM, and
+        registers: one for the whole frame, and one that has a split in one frame only."""
+        first = snes_memory()
+        second = snes_memory(BG1HOFS=3, BG2VOFS=lambda line: 7 if line < 50 else 9)
+        third = snes_memory(BG1HOFS=3)
+        second["vram.bin"][0x101 * 32 : 0x102 * 32] = snes_tile(5)
+        second["cgram.bin"][2:4] = words(0x1234)
+        third["oam.bin"][0] = 41
+        third["oam.bin"][512] = 2
+        self.write([first, second, third])
+        self.assertEqual(self.imports()[2:], (3, []))
+        for i, files in enumerate((first, second, third)):
+            blocks, _ = unpack(self.out, i, 2082)
+            expected = {
+                0x101: files["vram.bin"][0x101 * 32 : 0x102 * 32],
+                2048: files["cgram.bin"][:32],
+                2064: files["oam.bin"][:32],
+                2080: files["oam.bin"][512:],
+            }
+            self.assertEqual(blocks, {at: bytes(data) for at, data in expected.items()})
+        # Every frame has both registers from line 0, so that it doesn't depend on the one before
+        self.assertEqual(self.changes(0), ([(0, "BG1HOFS", 0), (0, "BG2VOFS", 0)], []))
+        self.assertEqual(self.changes(1), ([(0, "BG1HOFS", 3), (0, "BG2VOFS", 7), (50, "BG2VOFS", 9)], []))
+        self.assertEqual(self.changes(2), ([(0, "BG1HOFS", 3), (0, "BG2VOFS", 0)], []))
+
+    def test_holds_the_colours_written(self):
+        """Each colour's value is held from the first line drawn with it. Of two writes before the same
+        line the last counts, and one after the last line's shows nowhere. Frames share equal lists."""
+        writes = [(1, 0x111), (1, 0x222), (2, 0x333), (1, 0x444), (2, 0x555)]
+        counts = {"counts": lambda line: 0 if line < 8 else 3 if line < 12 else 4}
+        frames = [snes_memory(writes, **counts), snes_memory(), snes_memory(writes, **counts)]
+        frames[1]["vram.bin"][0x101 * 32 : 0x102 * 32] = snes_tile(5)
+        self.write(frames)
+        self.assertEqual(self.imports()[2:], (3, []))
+        expected = [(8, 1, 0x222), (8, 2, 0x333), (12, 1, 0x444)]
+        self.assertEqual([self.changes(i) for i in range(3)], [([], expected), ([], []), ([], expected)])
+        self.assertEqual((self.out / "changes.bin").stat().st_size, 3 * 6)
+
+    def test_undoes_nothing(self):
+        """The dump says what each line was drawn with, so a picture of the frame before differs."""
+        first, second = snes_memory(), snes_memory(BG1HOFS=1)
+        second["vram.bin"][0x101 * 32 : 0x102 * 32] = snes_tile(5)
+        self.write([first, second], {1: self.draw(first)})
+        self.assertEqual(self.imports()[3], [f"2:{8 * WIDTH}"])
+        self.assertEqual(unpack(self.out, 1, 2082)[0][0x101], snes_tile(5))
+
+    def test_compares_5_bits_a_channel(self):
+        """Snes9x's sixth bit of green isn't a difference, as in check-scene.py."""
+        first, second = snes_memory(), snes_memory(BG1HOFS=1)
+        second["vram.bin"][0x101 * 32 : 0x102 * 32] = snes_tile(5)
+        rows = self.draw(second)
+        green = [bytes(v ^ 4 if i % 3 == 1 else v for i, v in enumerate(row)) for row in rows]
+        self.write([first, second], {1: green})
+        self.assertEqual(self.imports()[3], [])
+        shutil.rmtree(self.out)
+        self.write([first, second], {1: [bytes(v ^ 8 for v in r) for r in rows]})
+        self.assertEqual(self.imports()[3], [f"2:{WIDTH * SNES_HEIGHT}"])
+
+    def test_refuses_what_it_cannot_hold(self):
+        def second(**fields):
+            files = snes_memory(BG1HOFS=1, **fields)
+            files["vram.bin"][0x101 * 32 : 0x102 * 32] = snes_tile(5)
+            return files
+
+        vram, oam, fewer, same = second(), second(), second(), snes_memory(BG1HOFS=1)
+        vram["vram-writes.bin"] = words(100, 0, 1, 2)
+        oam["oam-writes.bin"] = words(100, 0, 1, 2)
+        fewer["cgram-writes.bin"] = words(9, 0, 1, 2)
+        fewer["line-writes.bin"] = words(0, 0, 0, 0) + words(1, 0, 0, 0) + bytes(222 * 8)
+        still = snes_memory()
+        still["vram.bin"][0x101 * 32 : 0x102 * 32] = snes_tile(5)
+        for name, files, reason in (
+            ("VRAM writes", vram, "wrote memory while the picture was drawn"),
+            ("OAM writes", oam, "wrote memory while the picture was drawn"),
+            ("counts that go down", fewer, "counts fewer colour writes on line 2"),
+            ("the same memory", same, "VRAM, CGRAM and OAM never change"),
+            ("the same registers", still, "changes.bin would be empty"),
+            ("direct colour", second(CGWSEL=1, BGMODE=3), "direct colour"),
+        ):
+            with self.subTest(name):
+                # The refused registers can't be drawn, so every dump has the first frame's picture
+                self.write([snes_memory(), files], {1: self.draw(snes_memory())})
+                self.refuses(reason)
+
+    def test_refuses_other_dumps(self):
+        second = snes_memory(BG1HOFS=1)
+        second["vram.bin"][0x101 * 32 : 0x102 * 32] = snes_tile(5)
+        self.write([snes_memory(), second])
+        path = self.dumps / str(FIRST + 1) / "info.txt"
+        good = path.read_text()
+        path.write_text(good.replace("perLine=yes", "perLine=no"))
+        self.refuses("perLine=no, which doesn't say what each line was drawn with")
+        path.write_text(good.replace("width=256", "width=512"))
+        self.refuses("its width isn't the scene's")
+        path.write_text(good)
+        (self.assets / "line-writes.bin").write_bytes(words(1, 0, 0, 0) * SNES_HEIGHT)
+        self.refuses("isn't the scene's dump")
 
 
 if __name__ == "__main__":
