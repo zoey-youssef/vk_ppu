@@ -20,12 +20,13 @@ A frame is three passes:
 3. `Ppu`, one invocation a pixel, draws the picture, in workgroups of 16 x 16 and without shared
    memory. It finds each background's pixel and the front sprite's, then the front-most opaque one on
    the main screen and on the sub screen, by the mode's order of layers and priorities, and mixes
-   them with colour math.
+   them with colour math. In Mode 7 it finds the one background's pixel by taking the column and line
+   through the line's matrix to a place on the map.
 
 Before them, an animated scene's `AnimateMemory` and `AnimateRegisters` put the game frame's memory
 and registers in place. Each line is drawn from its own row of `registers.bin`. The reference is
 Snes9x, whose pictures the scenes must match, and the PPU follows it where the two differ
-([Snes9x's colour math](#snes9xs-colour-math)).
+([Snes9x's colour math](#snes9xs-colour-math), [Mode 7's mirrored lines](#mode-7s-mirrored-lines)).
 
 ## Scenes
 
@@ -82,7 +83,7 @@ The dumps must be `perLine=yes`. They then say what each line was drawn with, so
 writes to undo, as it does on the other systems. It refuses a frame that writes VRAM or OAM while its
 picture is drawn, or that is in high resolution, and an animation where no block of memory changes, or
 no register and no colour down the picture, as ZGAL can't load an empty file. It takes what
-`tools/dump/check-scene.py` draws, which has Mode 7 and mosaic: the renderer doesn't draw those yet
+`tools/dump/check-scene.py` draws, which has mosaic: the renderer doesn't draw that
 ([Not supported](#not-supported)).
 
 The files grow with the number of frames: `dkc_jungle`'s 120 take 121 KB, most of it tiles and OAM.
@@ -91,6 +92,11 @@ The files grow with the number of frames: `dkc_jungle`'s 120 take 121 KB, most o
 
 - Background modes 0, 1 (with or without BG3's priority tiles in front) and 3: 2, 4 and 8 bits a
   pixel, planar, with mode 0's 32 colours for each background.
+- Mode 7: one background, of 128 x 128 tiles with a colour a pixel, rotated, scaled and sheared by a
+  matrix (M7A to M7D) around a centre (M7X, M7Y: 13 bits, signed, like its scroll, M7HOFS and
+  M7VOFS). M7SEL flips the picture both ways, and says what shows outside the map: the map again,
+  nothing, or tile 0. All of it is per line, so a game can draw a floor in perspective, under a sky in
+  another mode.
 - Tile maps of 32 or 64 by 32 or 64 entries (BGnSC), with each entry's flips, palette and priority,
   and 8 x 8 or 16 x 16 tiles (BGMODE's bits 4 to 7).
 - Each background's horizontal and vertical scroll, tile map and tiles' base, and the mode, all per
@@ -117,6 +123,7 @@ random memory and registers
 ([Checking the SNES redraw against Snes9x](../tools/dump/README.md#checking-the-snes-redraw-against-snes9x)).
 What only those back:
 
+- Mode 7, though no ROM changes its registers from line to line;
 - backgrounds: modes 0 and 3, 16 x 16 tiles and 64-entry-tall maps;
 - sprites: the other sizes and priorities, vertical flips, OBSEL's base and gap, the limits of 32
   sprites and 34 tiles, priority rotation, and their window and colour math;
@@ -125,9 +132,10 @@ What only those back:
 
 ## Not supported
 
-- Mode 7 (SN5), and modes 2, 4, 5 and 6: a line in one of them shows no background, only the sprites
+- Modes 2, 4, 5 and 6: a line in one of them shows no background, only the sprites
   and the backdrop, with their colour math.
-- Mosaic, offset-per-tile, direct colour (CGWSEL bit 0, in mode 3), high resolution and
+- Mode 7's second background (EXTBG, SETINI's bit 6), which is ignored.
+- Mosaic, offset-per-tile, direct colour (CGWSEL bit 0, in modes 3 and 7), high resolution and
   pseudo-hires, interlace (the sprites' too) and 239-line pictures (a 239-row `registers.bin` doesn't
   load): those register bits are ignored.
 - VRAM and OAM writes while the picture is drawn (`vram-writes.bin`, `oam-writes.bin`): the
@@ -149,6 +157,17 @@ off, in the sixth bit's direction, can still be within 4 of Snes9x's (its green 
 is 16), so the reference check can miss it. The exact comparison with `tools/dump/check-scene.py`'s
 redraw ([Tests](#tests)) catches it.
 
+## Mode 7's mirrored lines
+
+With M7SEL's horizontal flip the PPU mirrors the whole line. Snes9x draws a line in runs of columns
+that the windows leave alike (shown, clipped to black and given colour math, or not), and mirrors each
+run within itself. The renderer does the same (`mirrored` in `snes.zgal`), on the main and the sub
+screen apart, so a flipped Mode 7 line with a window matches Snes9x and not the hardware. Without
+windows the two are the same.
+
+It's a bug in Snes9x, which may be fixed in the harness's core later. The renderer and
+`tools/dump/check-scene.py` can then mirror the whole line, and this goes.
+
 ## Tests
 
 `make test` and `make test-web` check every pixel of the pictures, against the emulator and a redraw
@@ -157,9 +176,12 @@ on the CPU:
 - Each scene's frame 1 against the emulator's picture (`tests/reference/<scene>.png`), at its
   tolerance.
 - `tests/snes/backgrounds_test.py` draws the scenes with their sprites off, and random memory under
-  each mode, with tile sizes, tile maps and scrolls that change every line, the layers on and off,
+  each mode, with tile sizes, tile maps, scrolls and Mode 7's matrix, centre, flips and edges that
+  change every line, the layers on and off,
   windows, colour math with random settings and brightness, forced blank, the modes not drawn, and
-  colour writes. It compares each with `tools/dump/check-scene.py`'s redraw on the CPU, exactly.
+  colour writes. Mode 7 also has a case for each thing it does: what's outside the map, the flips, with
+  and without windows, the ends of the centre's and scrolls' 13 bits, and a floor in perspective below
+  mode 1. It compares each with `tools/dump/check-scene.py`'s redraw on the CPU, exactly.
 - `tests/snes/sprites_test.py` does the same for the whole scenes, and for made-up sprite tables: every
   size and flip, priorities in each mode, both limits, priority rotation, tile addresses that change
   by line, the picture's edges, the sprites on each screen and in their window, and colour math.

@@ -14,7 +14,9 @@
 ;; What every system's PPU shares: Show
 (import "../common/ppu.zgal")
 
-;; 32K words, which hold the backgrounds' tile maps and tiles (and the sprites' tiles)
+;; 32K words, which hold the backgrounds' tile maps and tiles (and the sprites' tiles). Mode 7's share
+;; the first 16K: its map of 128 x 128 tiles in the low bytes, and its 256 tiles, 64 bytes each with a
+;; colour a pixel, in the high ones.
 (struct Vram
   (words (array uint16 32768)))
 ;; 256 colours, 0bbbbbgggggrrrrr each: the backgrounds' palettes, then 8 sprite palettes of 16 from
@@ -66,6 +68,9 @@
 (define regBg1sc 5)    ; BGnSC: n - 1 more, for BG2 to BG4
 (define regBg12nba 9)  ; The tiles' base of BG1 (bits 0 to 3) and BG2 (4 to 7); BG34NBA after it
 (define regBg1hofs 11) ; BGnHOFS, then BGnVOFS, for each background in turn: 10 bits each
+(define regM7sel 19)   ; Mode 7's flips (bit 0 horizontal, 1 vertical) and what's outside its map (6 and 7)
+(define regM7a 20)     ; M7A to M7D, its matrix: signed, with 8 bits after the point
+(define regM7x 24)     ; M7X and M7Y, the matrix's centre, then M7HOFS and M7VOFS: the low 13 bits, signed
 (define regW12sel 28)  ; W12SEL, W34SEL and WOBJSEL: which windows each layer uses, 4 bits a layer
 (define regWh0 31)     ; WH0 to WH3: window 1's left and right, then window 2's
 (define regWbglog 35)  ; How each background's windows combine, 2 bits each; WOBJLOG after it
@@ -229,18 +234,21 @@
                           count))))))])
        (write! (.count (at lines y)) count)))))
 
-;; The modes drawn (0, 1 and 3), as an order of the layers: 0 mode 0, 1 mode 1, 2 mode 1 with BG3's
-;; priority tiles in front, 3 mode 3, 4 any other mode, which draws no background, only sprites
+;; The modes drawn (0, 1, 3 and 7), as an order of the layers: 0 mode 0, 1 mode 1, 2 mode 1 with BG3's
+;; priority tiles in front, 3 mode 3, 4 mode 7, 5 any other mode, which draws no background, only
+;; sprites
+(define mode7Order 4)
 (define (layerOrder [bgmode : uint]) : uint
   (let* ([mode (bitand bgmode 7)])
     (cond [(= mode 0) (uint 0)]
           [(= mode 1) (if (= (bitand bgmode 8) 0) (uint 1) (uint 2))]
           [(= mode 3) (uint 3)]
-          [else (uint 4)])))
+          [(= mode 7) (uint mode7Order)]
+          [else (uint 5)])))
 
 ;; Each background's bits a pixel in each order, 4 entries an order (0: the mode has no such
-;; background)
-(define backgroundBits (array uint 2 2 2 2  4 4 2 0  4 4 2 0  8 4 0 0  0 0 0 0))
+;; background of tiles with bit planes: Mode 7's is drawn apart)
+(define backgroundBits (array uint 2 2 2 2  4 4 2 0  4 4 2 0  8 4 0 0  0 0 0 0  0 0 0 0))
 
 ;; Where each background's pixels are in each order, front to back, 8 entries an order: background n's
 ;; without priority at 2n, with it at 2n + 1. The gaps are the sprites' 4 priorities, as in
@@ -248,14 +256,16 @@
 ;;   mode 1:          S3 1H 2H S2 1L 2L S1 3H S0 3L
 ;;   mode 1, BG3 on:  3H S3 1H 2H S2 1L 2L S1 S0 3L
 ;;   mode 3:          S3 1H S2 2H S1 1L S0 2L
+;;   mode 7:          S3 S2 S1 1L S0
 (define layerDepths
   (array uint 4 1 5 2 10 7 11 8
               4 1 5 2 9 7 15 15
               5 2 6 3 9 0 15 15
-              5 1 7 3 15 15 15 15))
+              5 1 7 3 15 15 15 15
+              3 15 15 15 15 15 15 15))
 ;; And the sprites', by their priority, 4 entries an order
 (define spriteDepths
-  (array uint 9 6 3 0  8 6 3 0  8 7 4 1  6 4 2 0  3 2 1 0))
+  (array uint 9 6 3 0  8 6 3 0  8 7 4 1  6 4 2 0  4 2 1 0  3 2 1 0))
 (define noDepth 15)  ; Behind everything: the backdrop
 ;; The layers' numbers in TM, the windows and colour math: 0 to 3 are the backgrounds
 (define sprites 4)
@@ -414,6 +424,80 @@
           [(= setting 2) colorWindow]
           [else #t]))
 
+  ;; How the windows let Snes9x draw Mode 7's background at x of a screen (windowed is its TMW or TSW):
+  ;; 0 hidden, else bit 0 with its own colour (not clipped to black, as the sub screen's never is) and
+  ;; bit 1 with colour math
+  (define (windowMode [y : uint] [windowed : uint] [isSub : bool] [x : uint]) : uint
+    (let* ([colorWindow (inWindow y backdrop x)]
+           [cgwsel (field y regCgwsel)])
+      (if (and (not= (bitand windowed 1) 0) (inWindow y 0 x))
+          (uint 0)
+          (bitor (if (and (not isSub) (inRegion (bitand (shr cgwsel 6) 3) colorWindow)) (uint 0) (uint 1))
+                 (if (inRegion (bitand (shr cgwsel 4) 3) colorWindow) (uint 0) (uint 2))))))
+
+  ;; The column that Mode 7 flipped horizontally shows at x. The PPU mirrors the line. Snes9x draws it in
+  ;; runs of columns with the same windowMode, and mirrors each within itself. They can only end at a
+  ;; window's edges.
+  (define (mirrored [y : uint] [windowed : uint] [isSub : bool] [x : uint]) : uint
+    (let* ([(left right)
+            (fold ([left (uint 0)] [right (uint 256)]) ([i (range (uint 0) 4)])
+              ;; Each window's left column, and the one after its right
+              (let* ([edge (+ (field y (+ regWh0 i)) (bitand i 1))]
+                     [ends (and (> edge 0)
+                                (< edge 256)
+                                (not= (windowMode y windowed isSub (- edge 1))
+                                      (windowMode y windowed isSub edge)))])
+                (values (if (and ends (<= edge x)) (max left edge) left)
+                        (if (and ends (> edge x)) (min right edge) right))))])
+      (- (+ left right) 1 x)))
+
+  ;; The low 13 bits of register field i, signed
+  (define (signed13 [y : uint] [i : uint]) : int
+    (- (int (bitxor (bitand (field y i) #x1FFF) #x1000)) #x1000))
+
+  ;; The scroll in register field i less the centre, cut to 10 bits and the sign as the PPU does
+  (define (mode7Scroll [y : uint] [i : uint] [center : int]) : int
+    (let* ([scroll (- (signed13 y i) center)])
+      (if (< scroll 0) (bitor scroll (int -1024)) (bitand scroll (int 1023)))))
+
+  ;; Where on Mode 7's map a pixel is, along one axis: the matrix's row from register field i on times
+  ;; its place from the centre, plus the centre. The products are rounded down to a 4th of a pixel
+  ;; before they're added up, but for the column's.
+  (define (mode7Place [y : uint] [i : uint] [center : int] [scroll : ivec2] [column : int] [line : int]) : int
+    (let* ([a (- (int (bitxor (field y i) #x8000)) #x8000)]
+           [b (- (int (bitxor (field y (+ i 1)) #x8000)) #x8000)])
+      (shr (+ (bitand (* a scroll.x) (int -64))
+              (bitand (* b scroll.y) (int -64))
+              (bitand (* b line) (int -64))
+              (* center 256)
+              (* a column))
+           8)))
+
+  ;; The pixel of Mode 7's background at x of a screen (enabled is its TM or TS, and windowed its TMW or
+  ;; TSW), as backgroundPixel: its colour, without a priority, or 0
+  (define (mode7Pixel [y : uint] [enabled : uint] [windowed : uint] [isSub : bool] [x : uint]) : uint
+    (if (= (bitand enabled 1) 0)
+        (uint 0)
+        (let* ([m7sel (field y regM7sel)]
+               [column (int (if (= (bitand m7sel 1) 0) x (mirrored y windowed isSub x)))]
+               [line (if (= (bitand m7sel 2) 0) (int (+ y 1)) (- 254 (int y)))]
+               [centerX (signed13 y regM7x)]
+               [centerY (signed13 y (+ regM7x 1))]
+               [scroll (ivec2 (mode7Scroll y (+ regM7x 2) centerX) (mode7Scroll y (+ regM7x 3) centerY))]
+               [mapX (mode7Place y regM7a centerX scroll column line)]
+               [mapY (mode7Place y (+ regM7a 2) centerY scroll column line)]
+               [outside (not= (bitand (bitor mapX mapY) (int -1024)) 0)]
+               ;; Outside the map: 0 and 1 wrap, 2 is transparent, 3 shows tile 0
+               [over (shr m7sel 6)]
+               [pixelX (uint (bitand mapX 1023))]
+               [pixelY (uint (bitand mapY 1023))]
+               [tile (if (and outside (= over 3))
+                         (uint 0)
+                         (bitand (at vram.words (+ (shl (shr pixelY 3) 7) (shr pixelX 3))) 255))])
+          (if (and outside (= over 2))
+              (uint 0)
+              (shr (at vram.words (+ (shl tile 6) (shl (bitand pixelY 7) 3) (bitand pixelX 7))) 8)))))
+
   ;; Background n's pixel (backgroundPixel) where it's on either screen and the mode has it, else 0
   (define (pixelOf [y : uint] [order : uint] [n : uint] [shown : uint] [x : uint]) : uint
     (let* ([bits (at backgroundBits (+ (* order 4) n))])
@@ -431,13 +515,18 @@
          (store! picture (ivec2 globalInvocationId.xy) (vec4 0.0 0.0 0.0 1.0))
          (let* ([order (layerOrder (field y regBgmode))]
                 [shown (bitor (field y regTm) (field y regTs))]
-                [p0 (pixelOf y order 0 shown x)]
+                ;; Mode 7's can differ between the screens
+                [isMode7 (= order mode7Order)]
+                [p0 (if isMode7
+                        (mode7Pixel y (field y regTm) (field y regTmw) #f x)
+                        (pixelOf y order 0 shown x))]
+                [subP0 (if isMode7 (mode7Pixel y (field y regTs) (field y regTsw) #t x) p0)]
                 [p1 (pixelOf y order 1 shown x)]
                 [p2 (pixelOf y order 2 shown x)]
                 [p3 (pixelOf y order 3 shown x)]
                 [p4 (spritesPixel y x)]
                 [mainPixel (screenPixel y order (field y regTm) (field y regTmw) x p0 p1 p2 p3 p4)]
-                [subPixel (screenPixel y order (field y regTs) (field y regTsw) x p0 p1 p2 p3 p4)]
+                [subPixel (screenPixel y order (field y regTs) (field y regTsw) x subP0 p1 p2 p3 p4)]
                 [brightness (bitand (field y regInidisp) 15)]
                 [cgwsel (field y regCgwsel)]
                 [cgadsub (field y regCgadsub)]
@@ -454,7 +543,9 @@
                 ;; With CGWSEL's bit 1, the sub screen, or the fixed colour where it shows the
                 ;; backdrop: only the sub screen's colour is halved
                 [subShown (and (not= (bitand cgwsel 2) 0) (not= (shr subPixel 8) backdrop))]
-                [other (if subShown (dimmed (at (.colors (at palettes y)) (bitand subPixel 255)) brightness) fixedColor)]
+                [other (if subShown
+                           (dimmed (at (.colors (at palettes y)) (bitand subPixel 255)) brightness)
+                           fixedColor)]
                 [halve (and (or subShown (= (bitand cgwsel 2) 0))
                             (not clip)
                             (not= (bitand cgadsub #x40) 0))]

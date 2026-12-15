@@ -21,7 +21,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import scene_cases
 from backgrounds_test import (
-    SCENES, SPRITES, colour_math, options, random_by_line, random_case, scene, unsupported_modes,
+    MODES, SCENES, SPRITES, colour_math, options, random_by_line, random_case, scene, unsupported_modes,
     windows,
 )
 
@@ -131,7 +131,7 @@ def cases():
         yield drawn(f"sprite sizes {size}", with_sprites(random_case(100 + size), sizes(), OBSEL=size << 5))
     # Stacks of sprites: every priority over every other and over the backgrounds'. A sprite in front
     # hides the others even where a background hides it.
-    for mode, bgmode in (("0", 0x00), ("1", 0x01), ("1 with BG3 in front", 0x09), ("3", 0x03)):
+    for mode, bgmode in (("0", 0x00), ("1", 0x01), ("1 with BG3 in front", 0x09), ("3", 0x03), ("7", 0x07)):
         case = random_case(110 + bgmode, modes=(bgmode,))
         case = with_sprites(case, random_sprites(110 + bgmode), OBSEL=0x60)
         yield drawn(f"sprite priorities in mode {mode}", case)
@@ -149,9 +149,8 @@ def cases():
     case = with_sprites(random_case(131), random_sprites(131, 60), OBSEL=random_by_line(132, range(256)))
     yield drawn("sprite tiles and sizes by line", case)
 
-    modes = (0x00, 0x01, 0x09, 0x03)
     screens = {"TM": random_by_line(141, range(32)), "TS": random_by_line(142, range(32))}
-    case = with_sprites(random_case(140, modes, CGWSEL=2, CGADSUB=0x7F), random_sprites(140, 70), **screens)
+    case = with_sprites(random_case(140, MODES, CGWSEL=2, CGADSUB=0x7F), random_sprites(140, 70), **screens)
     yield drawn("sprites on the screens by line", case)
     # The sprites' window is in the low half of WOBJSEL and WOBJLOG
     values = {"WOBJSEL": 256, "WOBJLOG": 16, "TMW": 32, "TSW": 32, "TS": 32}
