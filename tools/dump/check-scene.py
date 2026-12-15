@@ -24,6 +24,7 @@ See tools/dump/README.md, "Importing a scene".
 """
 
 import argparse
+import itertools
 import struct
 import sys
 import zlib
@@ -441,8 +442,37 @@ def snes_background(vram, r, n, row, cache):
     return out
 
 
-def snes_mode7(vram, r, row):
-    """As snes_background, for Mode 7's one background."""
+def snes_mode7_columns(r, windowed, sub):
+    """The column of the line that Mode 7 shows at each column of the main or the `sub` screen,
+    windowed as TMW or TSW say: each its own, but for the mosaic and the horizontal flip. The PPU
+    mirrors the whole line. Snes9x draws a line in runs of columns that are alike in whether the
+    background's window hides them and in what the colour window does, and mirrors each run within
+    itself (DrawTileNormal and DrawTileMosaic in its tileimpl.h), which this follows."""
+    block = (r["MOSAIC"] >> 4) + 1 if r["MOSAIC"] & 1 else 1
+    if not r["M7SEL"] & 1:
+        return [x - x % block for x in range(256)]
+    hidden = snes_window(r, 0) if windowed & 1 else [False] * 256
+    colour_window = snes_window(r, BACKDROP)
+    clip, prevent = r["CGWSEL"] >> 6 & 3, r["CGWSEL"] >> 4 & 3
+    columns = []
+    for _, run in itertools.groupby(
+        range(256),
+        lambda x: (
+            hidden[x],
+            not sub and snes_region(clip, colour_window[x]),
+            snes_region(prevent, colour_window[x]),
+        ),
+    ):
+        run = list(run)
+        left = run[0] // block * block
+        right = (run[-1] // block + 1) * block - 1
+        columns += [left + right - x // block * block for x in run]
+    return columns
+
+
+def snes_mode7(vram, r, row, columns):
+    """As snes_background, for Mode 7's one background, with the line's `columns` (of
+    snes_mode7_columns) instead of its own."""
     def s13(v):
         return ((v & 0x1FFF) ^ 0x1000) - 0x1000
 
@@ -452,11 +482,9 @@ def snes_mode7(vram, r, row):
     def clip(v):
         return v | ~0x3FF if v & 0x2000 else v & 0x3FF
 
-    y, xs = row + 1, list(range(256))
-    mosaic = r["MOSAIC"] >> 4
-    if r["MOSAIC"] & 1 and mosaic:
-        xs = [x - x % (mosaic + 1) for x in xs]
-        y = row - row % (mosaic + 1) + 1
+    y = row + 1
+    if r["MOSAIC"] & 1:
+        y -= row % ((r["MOSAIC"] >> 4) + 1)
     if r["M7SEL"] & 2:
         y = 255 - y
     a, b, c, d = (s16(r["M7" + k]) for k in "ABCD")
@@ -465,9 +493,7 @@ def snes_mode7(vram, r, row):
     base_x = ((a * h) & ~63) + ((b * v) & ~63) + ((b * y) & ~63) + (cx << 8)
     base_y = ((c * h) & ~63) + ((d * v) & ~63) + ((d * y) & ~63) + (cy << 8)
     out = []
-    for x in xs:
-        if r["M7SEL"] & 1:
-            x = 255 - x
+    for x in columns:
         px, py = (base_x + a * x) >> 8, (base_y + c * x) >> 8
         outside = (px | py) & ~1023
         tile = vram[(py >> 3 & 127) << 7 | (px >> 3 & 127)] & 255
@@ -536,6 +562,12 @@ def snes_window(r, layer):
     ]
 
 
+def snes_region(setting, inside):
+    """Whether one of CGWSEL's 2-bit settings applies at a column: never, outside the colour window,
+    inside it, or always."""
+    return (False, not inside, inside, True)[setting]
+
+
 def snes_row(vram, cgram, oam, r, row, cache):
     """A row's colours as 5-bit (red, green, blue), with Snes9x's colour math: it dims both
     colours to the brightness first, rounding each, clips a sum at the dimmed white, and before
@@ -554,7 +586,7 @@ def snes_row(vram, cgram, oam, r, row, cache):
     sprites = snes_sprites(vram, oam, r, row, cache)
     layers = {}
 
-    def screen(enabled, windowed):
+    def screen(enabled, windowed, sub):
         colours, sources = [0] * 256, [BACKDROP] * 256
         for layer, priority in snes_order(mode, r["BGMODE"] >> 3 & 1):
             if not enabled >> layer & 1:
@@ -562,30 +594,32 @@ def snes_row(vram, cgram, oam, r, row, cache):
             if layer == SPRITES:
                 pixels = [(c, 1) if p == priority else (0, 0) for c, p in sprites]
             else:
-                if layer not in layers:
-                    layers[layer] = (snes_mode7(vram, r, row) if mode == 7
-                                     else snes_background(vram, r, layer, row, cache))
-                pixels = [(c, 1) if v and p == priority else (0, 0) for v, c, p in layers[layer]]
+                if mode == 7:
+                    found = snes_mode7(vram, r, row, snes_mode7_columns(r, windowed, sub))
+                else:
+                    if layer not in layers:
+                        layers[layer] = snes_background(vram, r, layer, row, cache)
+                    found = layers[layer]
+                pixels = [(c, 1) if v and p == priority else (0, 0) for v, c, p in found]
             hidden = snes_window(r, layer) if windowed >> layer & 1 else [False] * 256
             for x, (colour, shown) in enumerate(pixels):
                 if shown and not hidden[x]:
                     colours[x], sources[x] = colour, layer
         return colours, sources
 
-    main, main_sources = screen(r["TM"], r["TMW"])
-    sub, sub_sources = screen(r["TS"], r["TSW"])
+    main, main_sources = screen(r["TM"], r["TMW"], False)
+    sub, sub_sources = screen(r["TS"], r["TSW"], True)
     fixed = rgb(r["COLDATA"])
     white = dim((31, 31, 31))
     colour_window = snes_window(r, BACKDROP)
 
-    def region(setting, x):
-        return (False, not colour_window[x], colour_window[x], True)[setting]
-
     out = []
     for x in range(256):
-        a = (0, 0, 0) if region(r["CGWSEL"] >> 6 & 3, x) else rgb(cgram[main[x]])
+        clipped = snes_region(r["CGWSEL"] >> 6 & 3, colour_window[x])
+        prevented = snes_region(r["CGWSEL"] >> 4 & 3, colour_window[x])
+        a = (0, 0, 0) if clipped else rgb(cgram[main[x]])
         source = main_sources[x]
-        math = r["CGADSUB"] >> min(source, BACKDROP) & 1 and not region(r["CGWSEL"] >> 4 & 3, x)
+        math = r["CGADSUB"] >> min(source, BACKDROP) & 1 and not prevented
         if source == SPRITES and main[x] < 192:  # sprite palettes 0 to 3 take no colour math
             math = False
         if not math:
@@ -596,7 +630,7 @@ def snes_row(vram, cgram, oam, r, row, cache):
             b = rgb(cgram[sub[x]]) if halve else fixed
         else:
             halve, b = True, fixed
-        halve = halve and not region(r["CGWSEL"] >> 6 & 3, x) and r["CGADSUB"] & 64
+        halve = halve and not clipped and r["CGADSUB"] & 64
         if r["CGADSUB"] & 128:
             if halve:
                 b = (b[0] & ~1, b[1], b[2] & ~1)

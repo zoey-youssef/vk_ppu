@@ -565,6 +565,57 @@ class Snes(Frame):
         self.assertEqual(self.differences((16, 7, 8, 8, RED)), [])
         self.r["M7SEL"] = 0x01  # flipped horizontally
         self.assertEqual(self.differences((232, 7, 8, 8, RED)), [])
+        # Vertically, row y shows the map's line 254 - y, less the 100 it's scrolled: 8 to 15 here
+        self.r.update(M7SEL=0x02, M7VOFS=-100 & 0x1FFF)
+        self.assertEqual(self.differences((16, 139, 8, 8, RED)), [])
+
+    def mode_7_tile(self, column, tile, colour):
+        """Map entry (column, 0) and its tile, of one colour. The matrix is the identity, so it's at
+        x column * 8, lines 1 to 7 (rows 0 to 6)."""
+        self.r.update(BGMODE=7, M7A=0x100, M7D=0x100, TM=0x01)
+        self.vram[column] = self.vram[column] & 0xFF00 | tile
+        for i in range(64):
+            self.vram[tile * 64 + i] = self.vram[tile * 64 + i] & 0xFF | colour << 8
+
+    def test_mode_7_outside_the_map(self):
+        """Scrolled 16 columns left of the map: it wraps, or shows nothing, or tile 0."""
+        self.vram = [0] * 0x8000
+        self.mode_7_tile(126, 1, 1)  # x 1008 to 1015, 16 from the right edge
+        self.mode_7_tile(0, 2, 2)
+        self.r["M7HOFS"] = -16 & 0x1FFF
+        for m7sel in (0x00, 0x40):
+            self.r["M7SEL"] = m7sel
+            self.assertEqual(self.differences((0, 0, 8, 7, RED), (16, 0, 8, 7, GREEN)), [])
+        self.r["M7SEL"] = 0x80
+        self.assertEqual(self.differences((16, 0, 8, 7, GREEN)), [])
+        # Tile 0, which the map's other entries hold too, has colour 3 in its row 1 alone (line 1)
+        for i in range(8):
+            self.vram[8 + i] |= 3 << 8
+        self.r["M7SEL"] = 0xC0
+        rows = [(x, y, w, 1, BLUE) for y in range(0, 224, 8) for x, w in ((0, 16), (24, 232))]
+        rows += [(16, y, 8, 1, BLUE) for y in range(8, 224, 8)]
+        self.assertEqual(self.differences((16, 0, 8, 7, GREEN), *rows), [])
+
+    def test_mode_7_flipped_with_a_window(self):
+        """Snes9x mirrors each run of columns that the windows leave alike within itself. With x 20 to
+        29 hidden those are 0 to 19 and 30 to 255, so x shows column 19 - x, then 285 - x. The
+        rectangles are worked out from DrawTileNormal (startx is Right - 1), not from check-scene.py."""
+        self.vram = [0] * 0x8000
+        self.mode_7_tile(2, 1, 1)  # columns 16 to 23
+        self.mode_7_tile(30, 2, 2)  # 240 to 247
+        self.r["M7SEL"] = 0x01
+        self.assertEqual(self.differences((232, 0, 8, 7, RED), (8, 0, 8, 7, GREEN)), [])
+        self.r.update(W12SEL=0x02, WH0=20, WH1=29, TMW=0x01)
+        self.assertEqual(self.differences((0, 0, 4, 7, RED), (38, 0, 8, 7, GREEN)), [])
+        # The colour window splits the line too, where it prevents colour math: x 20 to 29 is then a
+        # run of its own, which shows columns 29 down to 20
+        self.r.update(W12SEL=0, TMW=0, WOBJSEL=0x20, CGWSEL=0x20)
+        self.assertEqual(
+            self.differences((0, 0, 4, 7, RED), (26, 0, 4, 7, RED), (38, 0, 8, 7, GREEN)), []
+        )
+        # The mosaic's blocks of 4 columns are mirrored as they are: x 8 to 11 shows column 247
+        self.r.update(WOBJSEL=0, CGWSEL=0, MOSAIC=0x31)
+        self.assertEqual(self.differences((232, 0, 8, 8, RED), (8, 0, 8, 8, GREEN)), [])
 
     def test_large_tiles(self):
         """BG1's 16 x 16 tiles: map entry (1, 0) is tiles 2, 3, 18 and 19, lines 1 to 15. Tile 1 is

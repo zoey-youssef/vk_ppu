@@ -105,10 +105,10 @@ emulator's picture of it.
    high-resolution ones, which it refuses. Made-up frames test the backgrounds, 16 x 16 tiles,
    Mode 7, sprites and priority rotation, windows, and Snes9x's colour math (dimming, clipping,
    halving, sprite palettes 0-3), and the 34-tile limit with sprites at X -256, worked out from
-   Snes9x's source. Mosaic, the 32-sprite limit, adding the sub screen and clipping to black have
-   no test of their own: only the recording's frames cover them. Nothing in CI compares them with
-   Snes9x: `dkc_jungle` uses none of them (its lines have at most 11 sprites and 13 tiles, and its
-   animation's 22 and 27).
+   Snes9x's source. Mosaic outside Mode 7, the 32-sprite limit, adding the sub screen and clipping
+   to black have no test of their own: only the recording's frames cover them. Nothing in CI
+   compares them with Snes9x: `dkc_jungle` uses none of them (its lines have at most 11 sprites
+   and 13 tiles, and its animation's 22 and 27).
 4. Import it under a scene id, `<game>_<scene>` in lower-case letters, digits and underscores:
 
    ```sh
