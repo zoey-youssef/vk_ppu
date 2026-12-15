@@ -1,0 +1,11 @@
+;; The app that Donkey Kong Country's scenes' programs run: the dump in the scene's assets, which
+;; doesn't change from frame to frame yet. The game's levels write colours while the picture is drawn
+;; (an HDMA gradient), so a scene's cgram-writes.bin isn't empty.
+
+(import "snes.zgal")
+
+(app Dkc
+  (run SnesGraph
+    (headless headless)
+    (capture capture)
+    (paletteWrites #t)))

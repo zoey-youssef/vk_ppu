@@ -1,0 +1,12 @@
+;; Donkey Kong Country: the first jungle level, scrolling right (assets/info.txt names the recording
+;; and the frame). Its backgrounds only: sprites aren't drawn yet.
+;;
+;;     dkc_jungle                                             in a window
+;;     dkc_jungle --capture-frames 1,2,60 --capture DIR       those frames headless, as DIR/<frame>.png
+
+(import "../dkc.zgal")
+
+(main Dkc
+  (about "Donkey Kong Country's jungle on a Super Nintendo PPU written as a compute shader")
+  (window "dkc_jungle" 256 224)
+  (capture captured))

@@ -22,8 +22,9 @@ scenes must match, and the PPU follows it where the two differ ([Snes9x's colour
 
 ## Scenes
 
-`snes/games.mk` will list them once they're drawn. A scene is a frame of a game, whose dump is in `snes/<scene>/assets`, with
-the emulator's picture in `tests/reference/<scene>.png`. Scenes
+Listed in `snes/games.mk`. A scene is a frame of a game, whose dump is in `snes/<scene>/assets`, with
+the emulator's picture in `tests/reference/<scene>.png`. Its program, `snes/<scene>/<scene>.zgal`,
+runs its game's app (`snes/dkc.zgal`): `SnesGraph`, with the scene's palette writes or not. Scenes
 are imported from the harness's dumps ([Importing a scene](../tools/dump/README.md#importing-a-scene)).
 
 - `dkc_jungle`: Donkey Kong Country's first jungle level, scrolling to the right, with Donkey Kong

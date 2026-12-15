@@ -14,7 +14,7 @@ supports. They import what they share from `common/ppu.zgal`: showing the pictur
 - [NES](nes/README.md): `smb3`, `batman`
 - [Genesis](genesis/README.md): `truxton_fortress`, `truxton_base`, `truxton_lightning`
 - [PC Engine](pce/README.md): `gunhed_fortress`, `gunhed_towers`, `gunhed_boss`
-- [SNES](snes/README.md): `dkc_jungle`, a scene for the renderer to come
+- [SNES](snes/README.md): `dkc_jungle`, its backgrounds (sprites to come)
 
 # Building and running
 
