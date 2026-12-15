@@ -111,8 +111,11 @@ Only what `dkc_jungle`'s 120 frames use has been compared with Snes9x's pictures
 priority tiles in front, 8 x 8 tiles, 32 and 64-entry-wide maps, a halved subtraction of the fixed
 colour on BG2 at full brightness, the HDMA colour writes, and sprites of 8 x 8 and 16 x 16 pixels,
 some flipped horizontally, all at priority 3, with at most 22 sprites and 27 tiles on a line. The
-rest is checked only against `tools/dump/check-scene.py`'s redraw, which is itself matched to Snes9x
-on that one scene:
+rest is checked only against `tools/dump/check-scene.py`'s redraw. That is itself matched to Snes9x, on
+that scene and on 1000 generated ROMs, 200 in each of modes 0, 1, 1 with BG3 in front, 3 and 7, with
+random memory and registers
+([Checking the SNES redraw against Snes9x](../tools/dump/README.md#checking-the-snes-redraw-against-snes9x)).
+What only those back:
 
 - backgrounds: modes 0 and 3, 16 x 16 tiles and 64-entry-tall maps;
 - sprites: the other sizes and priorities, vertical flips, OBSEL's base and gap, the limits of 32

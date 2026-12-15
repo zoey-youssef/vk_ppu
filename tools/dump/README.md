@@ -102,13 +102,15 @@ emulator's picture of it.
    green through colour math). It refuses modes 2, 4, 5 and 6, high resolution, interlace, 239
    lines, Mode 7's EXTBG and direct colour, but draws forced-blank rows black whatever they hold.
    Every 37th frame of a Donkey Kong Country recording (126 frames) redraws exactly, but for 10
-   high-resolution ones, which it refuses. Made-up frames test the backgrounds, 16 x 16 tiles,
-   Mode 7, sprites and priority rotation, windows, and Snes9x's colour math (dimming, clipping,
-   halving, sprite palettes 0-3), and the 34-tile limit with sprites at X -256, worked out from
-   Snes9x's source. Mosaic outside Mode 7, the 32-sprite limit, adding the sub screen and clipping
-   to black have no test of their own: only the recording's frames cover them. Nothing in CI
-   compares them with Snes9x: `dkc_jungle` uses none of them (its lines have at most 11 sprites
-   and 13 tiles, and its animation's 22 and 27).
+   high-resolution ones, which it refuses. The pictures that Snes9x drew from 1000 generated ROMs,
+   200 in each of modes 0, 1, 1 with BG3 in front, 3 and 7, all redraw exactly too
+   ([below](#checking-the-snes-redraw-against-snes9x)). Made-up frames test the backgrounds, 16 x
+   16 tiles, Mode 7, sprites and priority rotation, windows, and Snes9x's colour math (dimming,
+   clipping, halving, sprite palettes 0-3), and the 34-tile limit with sprites at X -256, worked
+   out from Snes9x's source. Mosaic outside Mode 7, the 32-sprite limit, adding the sub screen and
+   clipping to black have no test of their own: only the recording's frames and the ROMs cover
+   them. Nothing in CI compares them with Snes9x: `dkc_jungle` uses none of them (its lines have
+   at most 11 sprites and 13 tiles, and its animation's 22 and 27).
 4. Import it under a scene id, `<game>_<scene>` in lower-case letters, digits and underscores:
 
    ```sh
@@ -128,6 +130,25 @@ has a missing, unknown or wrongly sized file, and when the scene exists already 
 to import it again). `make test-tools` runs their tests
 (`test/check-scene-test.py`, `test/import-scene-test.py`); the first also redraws every committed
 scene from its assets and reference, which must match exactly.
+
+### Checking the SNES redraw against Snes9x
+
+```sh
+tools/dump/check-scene-roms.py GTH GTH_DATA WORK_DIR COUNT [--seed SEED]
+```
+
+The scenes use little of what `check-scene.py` draws on SNES, and the renderer's tests compare with
+it, so a mistake in it is one in the renderer too. This makes COUNT ROMs with random memory and
+registers, runs each on the harness's Snes9x (`gth dump --rom`) and compares the picture with the
+redraw of its dump. The ROMs take modes 0, 1, 1 with BG3 in front, 3 and 7 in turn, with random maps,
+scrolls, Mode 7 matrices, flips and what's outside the map, mosaic, sprites, windows, screens, colour
+math and brightness. It exits with 1 and names the seeds if any pixel differs, and keeps one ROM and
+dump on disk at a time. Run it by hand after a change to the SNES redraw; CI doesn't.
+
+Seeds 0 to 999 all redraw exactly (Snes9x at the commit the harness pins, a41e315). A ROM sets its
+registers once, so this says nothing of registers that change from line to line, which the scenes do.
+
+[Checking `gth dump`](#checking-gth-dump) says how to get GTH and GTH_DATA.
 
 ### Checking `gth dump`
 
