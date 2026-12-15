@@ -1,7 +1,8 @@
 # ppu
 
 Retro picture processing units as Vulkan compute pipelines, written in ZGAL (zgal, the
-`external/zgal` submodule). The NES, the Genesis and the PC Engine; SNES support is still planned.
+`external/zgal` submodule). The NES, the Genesis and the PC Engine; SNES support is still planned
+(its scene tools are ready).
 
 ## Build and test
 
@@ -32,4 +33,4 @@ runs `make test` and `make test-web` on the Mac's.
   importing a scene from the harness, and ROM licensing
 - [tools/dump/genesis.md](tools/dump/genesis.md): the Sega CD dump tools and their files
 - [The harness's docs/dump.md](https://github.com/zoey-youssef/game-transformer-harness/blob/4594161ccd7c773e7d585401a7e9648130c1b240/docs/dump.md):
-  defines the Genesis and PC Engine dump formats (every file, field and `info.txt` key)
+  defines the Genesis, PC Engine and SNES dump formats (every file, field and `info.txt` key)

@@ -22,6 +22,8 @@ BLACK, RED, GREEN, BLUE = "black", "red", "green", "blue"
 # Each console's brightest red, green and blue, as its core outputs them
 GENESIS = {BLACK: (0, 0, 0), RED: (239, 0, 0), GREEN: (0, 239, 0), BLUE: (0, 0, 239)}
 PCE = {BLACK: (0, 0, 0), RED: (255, 0, 0), GREEN: (0, 255, 0), BLUE: (0, 0, 255)}
+MAGENTA = "magenta"
+SNES = {**PCE, MAGENTA: (255, 0, 255)}
 
 
 def png(width, height, rectangles, colours):
@@ -408,6 +410,183 @@ class PCEngine(Frame):
         self.assertEqual(self.differences((24, 42, 16, 16, RED)), [])
         self.vram[32 * 64 + 5] = 0x7FFF
         self.assertEqual(self.differences((24, 42, 16, 16, RED)), [(24, 47)])
+
+
+class Snes(Frame):
+    """256 x 224 in mode 1: BG1's map at word $1000 and its 4-bit tiles at $2000, sprites' tiles at
+    word 0. Colours 1 to 3 are red, green and blue, and sprite colour 2 (130) green. BG1 tile 1 is
+    solid colour 1, and sprite tile 2 solid colour 2. Every sprite is below the picture."""
+
+    def setUp(self):
+        super().setUp()
+        self.vram = [0] * 0x8000
+        self.vram[0x2000 + 16 : 0x2000 + 24] = [0x00FF] * 8
+        self.vram[2 * 16 : 2 * 16 + 8] = [0xFF00] * 8
+        self.cgram = [0] * 256
+        self.cgram[1:4] = [31, 31 << 5, 31 << 10]
+        self.cgram[130] = 31 << 5
+        self.oam = bytearray([0, 240, 0, 0] * 128 + [0] * 32)
+        self.r = dict.fromkeys(tool.SNES_FIELDS, 0)
+        self.r.update(INIDISP=0x0F, BGMODE=1, BG1SC=0x10, BG12NBA=0x02, TM=0x11)
+        self.rows = lambda y: {}  # Each row's registers over self.r
+        self.width = 256
+
+    @staticmethod
+    def colour(red, green, blue):
+        """The name of a 5-bit colour, as Snes9x widens it to 8 bits a channel."""
+        name = f"{red},{green},{blue}"
+        SNES[name] = tuple(c << 3 | c >> 2 for c in (red, green, blue))
+        return name
+
+    def write(self, rectangles):
+        files = (("vram", self.vram), ("cgram", self.cgram))
+        for name, data in files:
+            (self.dump / f"{name}.bin").write_bytes(struct.pack(f"<{len(data)}H", *data))
+        (self.dump / "oam.bin").write_bytes(bytes(self.oam))
+        rows = []
+        for y in range(224):
+            r = {**self.r, **self.rows(y)}
+            rows.append(struct.pack("<45H", *(r[name] for name in tool.SNES_FIELDS)))
+        (self.dump / "registers.bin").write_bytes(b"".join(rows))
+        (self.dump / "info.txt").write_text("console=SNES\n")
+        (self.dump / "screenshot.png").write_bytes(png(self.width, 224, rectangles, SNES))
+
+    def test_background_and_sprite(self):
+        # BG1 tile row 1 is drawn on lines 8 to 15: rows 7 to 14
+        self.vram[0x1000 + 32 + 2] = 1
+        self.oam[0:4] = [40, 20, 2, 0x30]
+        self.assertEqual(self.differences((16, 7, 8, 8, RED), (40, 20, 8, 8, GREEN)), [])
+        self.assertEqual(self.run_script().returncode, 0)
+        # Scrolled by 3 to the left, and flipped vertically: the same solid tile
+        self.r["BG1HOFS"] = 3
+        self.vram[0x1000 + 32 + 2] = 0x8001
+        self.assertEqual(self.differences((13, 7, 8, 8, RED), (40, 20, 8, 8, GREEN)), [])
+        self.assertEqual(len(self.differences((16, 7, 8, 8, RED), (40, 20, 8, 8, GREEN))), 2 * 3 * 8)
+
+    def test_colour_math_and_window(self):
+        """BG1 plus the fixed colour (blue), but not in window 1 (x 20 to 255) for BG1 itself."""
+        self.vram[0x1000 + 32 + 2 : 0x1000 + 32 + 4] = [1, 1]
+        self.r.update(CGADSUB=0x01, COLDATA=31 << 10)
+        self.assertEqual(self.differences((16, 7, 16, 8, MAGENTA)), [])
+        self.r.update(W12SEL=0x02, WH0=20, WH1=255, TMW=0x01)
+        self.assertEqual(self.differences((16, 7, 4, 8, MAGENTA)), [])
+
+    def test_halved_subtraction(self):
+        """Snes9x clears the subtracted colour's lowest red and blue bit before halving."""
+        self.vram[0x1000 + 32 + 2] = 1
+        self.cgram[1] = 30 | 30 << 5 | 30 << 10
+        self.r.update(CGADSUB=0xC1, COLDATA=1 | 1 << 5 | 1 << 10)
+        self.assertEqual(self.differences((16, 7, 8, 8, self.colour(15, 14, 15))), [])
+        # Without halving, nothing is cleared
+        self.r["CGADSUB"] = 0x81
+        self.assertEqual(self.differences((16, 7, 8, 8, self.colour(29, 29, 29))), [])
+
+    def test_brightness(self):
+        """Snes9x dims both colours to the brightness before the colour math, rounding each, and
+        clips a sum at the dimmed white."""
+        self.vram[0x1000 + 32 + 2] = 1
+        self.r.update(INIDISP=0x07, CGADSUB=0x01, COLDATA=31 << 10)
+        # Red 31 and blue 31 dim to 14 each (31 * 7 / 15 = 14.5, rounded to even)
+        self.assertEqual(self.differences((16, 7, 8, 8, self.colour(14, 0, 14))), [])
+        # White minus red 10, dimmed: 14 - 5; the PPU's order (21 dimmed) would give 10
+        self.cgram[1] = 0x7FFF
+        self.r.update(CGADSUB=0x81, COLDATA=10)
+        self.assertEqual(self.differences((16, 7, 8, 8, self.colour(9, 14, 14))), [])
+        # The sum clips at the dimmed white, 14, not 31
+        self.r.update(CGADSUB=0x01, COLDATA=31)
+        self.assertEqual(self.differences((16, 7, 8, 8, self.colour(14, 14, 14))), [])
+
+    def test_priority_rotation(self):
+        """With OAMADD's bit 15, the sprite drawn in front is OAMADD's (word address / 2)."""
+        self.vram[3 * 16 : 3 * 16 + 8] = [0x00FF] * 8  # sprite tile 3: colour 1 (129)
+        self.cgram[129] = 31
+        self.oam[0:4] = [40, 20, 2, 0x30]
+        self.oam[20:24] = [40, 20, 3, 0x30]  # sprite 5
+        self.assertEqual(self.differences((40, 20, 8, 8, GREEN)), [])
+        self.r["OAMADD"] = 0x8000 | 5 << 1
+        self.assertEqual(self.differences((40, 20, 8, 8, RED)), [])
+        self.r["OAMADD"] = 5 << 1  # without rotation, sprite 0 again
+        self.assertEqual(self.differences((40, 20, 8, 8, GREEN)), [])
+
+    def test_sprite_palettes_without_colour_math(self):
+        """Colour math applies only to sprite palettes 4 to 7."""
+        self.cgram[128 + 4 * 16 + 2] = 31 << 5
+        self.oam[0:4] = [40, 20, 2, 0x30]  # palette 0
+        self.oam[4:8] = [60, 20, 2, 0x38]  # palette 4
+        self.r.update(CGADSUB=0x10, COLDATA=31 << 10)
+        self.assertEqual(
+            self.differences((40, 20, 8, 8, GREEN), (60, 20, 8, 8, self.colour(0, 31, 31))), []
+        )
+
+    def test_mode_7(self):
+        """The identity matrix: map entry (2, 1), tile 1 of colour 1, at x 16, line 8 (row 7)."""
+        self.r.update(BGMODE=7, M7A=0x100, M7D=0x100, TM=0x01)
+        self.vram[1 << 7 | 2] = 1
+        for i in range(64):
+            self.vram[64 + i] |= 1 << 8
+        self.assertEqual(self.differences((16, 7, 8, 8, RED)), [])
+        self.r["M7SEL"] = 0x01  # flipped horizontally
+        self.assertEqual(self.differences((232, 7, 8, 8, RED)), [])
+
+    def test_large_tiles(self):
+        """BG1's 16 x 16 tiles: map entry (1, 0) is tiles 2, 3, 18 and 19, lines 1 to 15. Tile 1 is
+        cleared, as the other entries' (0) tiles 0, 1, 16 and 17 show."""
+        self.vram[0x2000 + 16 : 0x2000 + 24] = [0] * 8
+        for tile in (2, 3, 18, 19):
+            self.vram[0x2000 + tile * 16 : 0x2000 + tile * 16 + 8] = [0x00FF] * 8
+        self.vram[0x1000 + 1] = 2
+        self.r["BGMODE"] = 0x11
+        self.assertEqual(self.differences((16, 0, 16, 15, RED)), [])
+
+    def test_forced_blank_rows_are_black(self):
+        """Forced-blank rows are drawn black, whatever mode their registers hold."""
+        self.vram[0x1000 + 32 + 2] = 1
+        self.rows = lambda y: {"INIDISP": 0x8F, "BGMODE": 5} if y < 10 else {}
+        self.assertEqual(self.differences((16, 10, 8, 5, RED)), [])
+
+    def test_per_line(self):
+        """Colour 1 turns green from row 10."""
+        self.vram[0x1000 + 32 + 2] = 1
+        self.write([(16, 7, 8, 3, RED), (16, 10, 8, 5, GREEN)])
+        self.per_line(224, {"cgram-writes.bin": [(10, 1, 31 << 5)], "vram-writes.bin": [],
+                            "oam-writes.bin": []}, lambda y: (y >= 10, 0, 0, 0))
+        self.assertEqual(tool.differences(self.dump), [])
+        (self.dump / "line-writes.bin").write_bytes(bytes(224 * 8))
+        self.assertEqual(len(tool.differences(self.dump)), 8 * 5)
+
+    def test_undrawn(self):
+        for name, value, reason in (("BGMODE", 2, "background mode 2"), ("SETINI", 0x08, "pseudo-hires"),
+                                    ("SETINI", 0x01, "interlace")):
+            with self.subTest(reason):
+                self.setUp()
+                self.r[name] = value
+                self.write([])
+                result = self.run_script()
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(reason, result.stderr)
+        self.setUp()
+        self.width = 512
+        self.write([])
+        self.assertIn("high resolution", self.run_script().stderr)
+
+
+class CommittedScenes(unittest.TestCase):
+    """Every committed scene's dump redraws its reference exactly, so a change to the readers that
+    breaks a real frame fails here, not only on made-up ones."""
+
+    def test_scenes_redraw(self):
+        root = SCRIPT.parents[2]
+        scenes = sorted(root.glob("*/*/assets/info.txt"))
+        self.assertTrue(scenes)
+        for info in scenes:
+            assets, scene = info.parent, info.parent.parent.name
+            with self.subTest(scene), tempfile.TemporaryDirectory() as directory:
+                dump = Path(directory)
+                for path in assets.iterdir():
+                    if path.is_file():
+                        (dump / path.name).symlink_to(path)
+                (dump / "screenshot.png").symlink_to(root / "tests" / "reference" / f"{scene}.png")
+                self.assertEqual(tool.differences(dump), [])
 
 
 if __name__ == "__main__":

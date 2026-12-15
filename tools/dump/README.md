@@ -9,10 +9,11 @@ the emulator's own picture of that frame.
 | Genesis cartridges | the game harness's `gth dump` (below) |
 | PC Engine HuCards | `gth dump` (below) |
 | Sega CD | `genesis-savestate.rkt` and `gpgx-frame/gpgx-dump.sh` ([genesis.md](genesis.md)), until the harness dumps Sega CD frames |
-| PC Engine CD, SNES | `mesen-dump.lua`, a [Mesen 2](https://www.mesen.ca) script (below) |
+| SNES cartridges | `gth dump` (below) |
+| PC Engine CD | `mesen-dump.lua`, a [Mesen 2](https://www.mesen.ca) script (below) |
 | NES | `gth dump`, once ppu renders NES frames (plan V5) |
 
-## `gth dump` (Genesis and PC Engine cartridges)
+## `gth dump` (Genesis, PC Engine and SNES cartridges)
 
 [game-transformer-harness](https://github.com/zoey-youssef/game-transformer-harness) runs
 libretro cores at pinned builds of its own forks, records play, and replays a recording
@@ -20,7 +21,7 @@ deterministically. Its `gth dump` command replays a recording to a frame (or run
 power-on, for test ROMs) and writes the frame's video memory and registers, with
 `screenshot.png` (the core's own frame) and `info.txt`. Its [docs/dump.md][gth-dump] is the
 interface and defines the formats: the command line, every key of `info.txt`, and every file of
-a [Genesis][gth-genesis] and a [PC Engine][gth-pce] dump. `info.txt`'s `formatVersion` goes up when a
+a [Genesis][gth-genesis], a [PC Engine][gth-pce] and a [Super Nintendo][gth-snes] dump. `info.txt`'s `formatVersion` goes up when a
 format changes; ppu reads versions 1 and 2. In short:
 
 - Our core forks log what changes while the picture is drawn, so their dumps are `perLine=yes`
@@ -34,6 +35,10 @@ format changes; ppu reads versions 1 and 2. In short:
   flag these frames, but `check-scene.py` finds them ("Importing a scene" below).
 - PC Engine `registers.bin` has a row per screenshot row. `gth dump` sets pce_fast's framing to
   Mesen's (242 rows from VDC line 14), so rows line up with Mesen dumps.
+- SNES dumps come from Snes9x, which draws each line at dot 128 and rounds colour math its own way
+  (the harness's ["Super Nintendo"][gth-snes]): a renderer that follows the PPU can be a level of
+  31 off its screenshot in fades and halved subtractions. Its screenshot is 512 wide when a line of
+  the frame is in high resolution.
 - `--scan` writes per-frame counters (sprites, H40, hscroll mode, window, raster interrupt) to
   pick frames from a recording.
 
@@ -81,14 +86,25 @@ emulator's picture of it.
      could match it.
    - Exit 2, the dump can't be checked: its registers turn on a feature the check doesn't draw,
      which the message names (shadow/highlight, say), or a file is unreadable.
+
+   On SNES it draws backgrounds in modes 0, 1, 3 and 7, sprites, the windows and colour math, as
+   Snes9x does, and compares pixels at the PPU's 5 bits a channel (Snes9x keeps a sixth bit of
+   green through colour math). It refuses modes 2, 4, 5 and 6, high resolution, interlace, 239
+   lines, Mode 7's EXTBG and direct colour, but draws forced-blank rows black whatever they hold.
+   Every 37th frame of a Donkey Kong Country recording (126 frames) redraws exactly, but for 10
+   high-resolution ones, which it refuses. Made-up frames test the backgrounds, 16 x 16 tiles,
+   Mode 7, sprites and priority rotation, windows, and Snes9x's colour math (dimming, clipping,
+   halving, sprite palettes 0-3). Mosaic, the 32-sprite and 34-tile limits, adding the sub screen
+   and clipping to black have no test of their own: only the recording's frames cover them.
 4. Import it under a scene id, `<game>_<scene>` in lower-case letters, digits and underscores:
 
    ```sh
    tools/dump/import-scene.py DUMP_DIR truxton_fortress
    ```
 
-   This writes `genesis/truxton_fortress/assets/` (`pce/` for the PC Engine: the memory files, a
-   `perLine=yes` dump's per-line files, and `info.txt`) and `tests/reference/truxton_fortress.png`. `info.txt` keeps the
+   This writes `genesis/truxton_fortress/assets/` (`pce/` for the PC Engine, `snes/` for the SNES:
+   the memory files, a `perLine=yes` dump's per-line files, and `info.txt`) and
+   `tests/reference/truxton_fortress.png`. `info.txt` keeps the
    recording's file name and frame, and drops its path.
 5. Commit both. The system's `games.mk` lists a scene only once its renderer can draw it.
 
@@ -97,7 +113,8 @@ nothing and exits with 1 when the dump's `formatVersion` isn't 1 or 2, or is mis
 again with the harness CI pins), when it has warnings, isn't from a recording or a pinned core, or
 has a missing, unknown or wrongly sized file, and when the scene exists already (delete it first
 to import it again). `make test-tools` runs their tests
-(`test/check-scene-test.py`, `test/import-scene-test.py`).
+(`test/check-scene-test.py`, `test/import-scene-test.py`); the first also redraws every committed
+scene from its assets and reference, which must match exactly.
 
 ### Checking `gth dump`
 
@@ -182,7 +199,7 @@ Keep that folder in one subfolder per system, with BIOS files apart:
 | `pcecd/<game>/`, `segacd/<game>/` | one disc per folder: its `.cue` and every file the cue names, beside it under the names it gives |
 | `bios/` | the PC Engine System Card 3.0 (256 KB, see below) and the Sega CD BIOS for each disc region |
 
-## Mesen 2 (SNES, PC Engine and PC Engine CD)
+## Mesen 2 (PC Engine CD, and SNES and PC Engine frames for comparison)
 
 `mesen-dump.lua` works out the console from the loaded ROM. It needs Mesen 2.1 or later; it was
 written against 2.1.1. It must be allowed to write files: in the script window, turn on
@@ -327,46 +344,27 @@ frame counter), `width` and `height` (the screenshot's size), `rows` and `rowByt
 
 #### SNES
 
-| File | Size | Layout |
-| --- | --- | --- |
-| `vram.bin` | 65536 | VRAM, 32768 words in address order, each low byte first |
-| `cgram.bin` | 512 | 256 colours, each a BGR555 word (`0bbbbbgggggrrrrr`) |
-| `oam.bin` | 544 | the 512-byte low table (128 sprites × x, y, tile, attributes), then the 32-byte high table (2 bits per sprite: bit 0 x bit 8, bit 1 size) |
-| `cgram-writes.bin` | 8 per row | the CGRAM writes during the display (see above) |
-| `registers.bin` | 90 per row | one row per line: 224 rows for scanlines 1 to 224, or 239 rows (1 to 239) when SETINI's overscan bit is set at the frame's start |
-| `screenshot.png` | | 256 × 224 (or 239) RGB; row *i* is register row *i* |
+The files are the ones `gth dump` writes, in the same layout, and a palette writes file. The
+harness's [docs/dump.md][gth-snes] defines them: `vram.bin`, `cgram.bin`, `oam.bin`, the 45 fields
+of a `registers.bin` row and `screenshot.png`. What differs here:
 
-Each register row is 45 `uint16` fields, in this order. Most are the byte the game wrote to the
-register, rebuilt from Mesen's decoded state. A field for a register that is written twice (the
-scroll and Mode 7 registers) holds the value the PPU uses.
-
-| # | Field | Value |
-| --- | --- | --- |
-| 0 | INIDISP | bit 7 forced blank, bits 0-3 brightness |
-| 1 | OBSEL | register byte (size, name select, name base) |
-| 2 | OAMADD | OAM word address (bits 0-8), bit 15 priority rotation |
-| 3 | BGMODE | register byte |
-| 4 | MOSAIC | register byte (bits 4-7 size − 1, bits 0-3 enabled layers) |
-| 5-8 | BG1SC-BG4SC | register bytes |
-| 9-10 | BG12NBA, BG34NBA | register bytes |
-| 11-18 | BG1HOFS, BG1VOFS, … BG4HOFS, BG4VOFS | the 10-bit scroll values |
-| 19 | M7SEL | register byte |
-| 20-23 | M7A-M7D | the 16-bit matrix values |
-| 24-25 | M7X, M7Y | the centre values, all 16 bits as written (the PPU uses the low 13 as a signed value) |
-| 26-27 | M7HOFS, M7VOFS | the Mode 7 scroll values, the low 13 bits as written (bits 13-15 are 0) |
-| 28-30 | W12SEL, W34SEL, WOBJSEL | register bytes |
-| 31-34 | WH0-WH3 | window 1 left, right, window 2 left, right |
-| 35-36 | WBGLOG, WOBJLOG | register bytes, from the last write (see the gaps) |
-| 37-40 | TM, TS, TMW, TSW | register bytes |
-| 41 | CGWSEL | register byte; bits 4-7 from the last write (see the gaps) |
-| 42 | CGADSUB | register byte |
-| 43 | COLDATA | the fixed colour as a BGR555 word, not the register's write format |
-| 44 | SETINI | register byte |
-
-Each row is sampled at dot 23 of its line. Mesen draws a line's first pixel there, so the row
-holds every write that reaches the start of the line. A write later in the line, such as an IRQ
-handler's, shows from the next row on, even though Mesen's picture changes partway along the line.
-HDMA runs in the H-blank before a line, so it lands on the right row.
+- `cgram-writes.bin` has 8 bytes per row: every CGRAM write during the display (see above), the
+  ones that changed nothing too. Its `dot` is the PPU's H counter, and its `index` can be a guess
+  (below).
+- There is no `vram-writes.bin`, `oam-writes.bin` or `line-writes.bin`: a warning counts the
+  VRAM and OAM bytes that changed, and `info.txt` has no `field`, `vramWrites` or `oamWrites`.
+- `registers.bin` has 224 rows for scanlines 1 to 224, or 239 (1 to 239) when SETINI's overscan
+  bit is set at the frame's start, and the screenshot is 256 pixels wide and as high: high
+  resolution and interlace aren't supported (below).
+- Each row is sampled at dot 23 of its line, which is where Mesen draws the line's first pixel, so
+  the row holds every write that reaches the start of the line. A write later in the line, such as
+  an IRQ handler's, shows from the next row on, even though Mesen's picture changes partway along
+  the line. Snes9x draws a line all at once at dot 128 instead, so a write between those dots is a
+  row earlier in its dumps (the harness's "Super Nintendo" lists this and its other differences,
+  and "Checking `gth dump`" above the one the test ROM shows). HDMA runs in the H-blank before a
+  line, so it lands on the same row in both.
+- `WBGLOG`, `WOBJLOG` and `CGWSEL` bits 4-7 come from the last write the script saw ("Gaps and
+  limits").
 
 In `cgram-writes.bin`, a row is logged when the game (CPU, DMA or HDMA) writes a colour's high
 byte to $2122, which stores both bytes; the script watches $2122 because Mesen 2.1.1 doesn't call

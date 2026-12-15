@@ -5,5 +5,7 @@ build/
 !/*/assets/**/*.bin
 # and every scene's (<system>/<scene>/assets, from tools/dump/import-scene.py)
 !/*/*/assets/**/*.bin
+# Python's compiled output
+__pycache__/
 # Racket's compiled output (raco make, raco test)
 /tools/dump/**/compiled/

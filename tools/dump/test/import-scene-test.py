@@ -50,6 +50,13 @@ class ImportScene(unittest.TestCase):
                 sizes.update({"line-registers.bin": 224 * 64, "palette-writes.bin": 24,
                               "vram-writes.bin": 24, "vsram-writes.bin": 24, "line-writes.bin": 224 * 8})
                 extra = "rows=224\nrowBytes=64\npaletteWrites=3\nvramWrites=3\nvsramWrites=3\n"
+        elif console == "SNES":
+            sizes = {"vram.bin": 65536, "cgram.bin": 512, "oam.bin": 544, "registers.bin": 224 * 90}
+            width, height, extra = 256, 224, "rows=224\nrowBytes=90\nfield=1\n"
+            if per_line:
+                sizes.update({"cgram-writes.bin": 24, "vram-writes.bin": 24, "oam-writes.bin": 24,
+                              "line-writes.bin": 224 * 8})
+                extra += "paletteWrites=3\nvramWrites=3\noamWrites=3\n"
         else:
             sizes = {"vram.bin": 65536, "palette.bin": 1024, "sat.bin": 512, "registers.bin": 7744}
             width, height, extra = 256, 242, "firstLine=14\nrows=242\nrowBytes=32\n"
@@ -81,8 +88,8 @@ class ImportScene(unittest.TestCase):
         self.assertEqual(sorted(self.root.rglob("*")), before, "a refusal wrote something")
 
     def test_layout(self):
-        for console, system, per_line in (("Genesis", "genesis", False), ("PC Engine", "pce", False),
-                                          ("Genesis", "genesis", True), ("PC Engine", "pce", True)):
+        systems = (("Genesis", "genesis"), ("PC Engine", "pce"), ("SNES", "snes"))
+        for (console, system), per_line in ((s, p) for s in systems for p in (False, True)):
             with self.subTest(console=console, per_line=per_line):
                 self.write(console, per_line)
                 scene = f"{system}game_boss{'_lines' if per_line else ''}"
@@ -149,7 +156,7 @@ class ImportScene(unittest.TestCase):
         self.refuses("isn't a PNG")
 
     def test_per_line_files(self):
-        for console in ("Genesis", "PC Engine"):
+        for console in ("Genesis", "PC Engine", "SNES"):
             with self.subTest(console):
                 self.write(console, per_line=True)
                 self.edit("vramWrites=3", "vramWrites=2")

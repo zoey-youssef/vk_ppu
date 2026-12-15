@@ -11,8 +11,12 @@ it as a scene.
 
 It draws what plain frames use. Genesis: planes A and B, scrolled as a whole, per line or per
 cell, the window, and sprites with their per-line limits and masking. PC Engine: the background
-and sprites with the 16-per-line limit. A dump whose registers turn on something else is refused
-by name, whatever its picture looks like: GENESIS_UNDRAWN and PCE_UNDRAWN list what is refused.
+and sprites with the 16-per-line limit. SNES, as Snes9x draws it: backgrounds in modes 0, 1, 3
+and 7 (with mosaic and 16 x 16 tiles), sprites with their 32-sprite and 34-tile limits and
+priority rotation, the windows, and colour math with Snes9x's rounding, compared at 5 bits a
+channel. A dump whose registers turn on something else is refused by name, whatever its picture
+looks like: GENESIS_UNDRAWN, PCE_UNDRAWN and SNES_UNDRAWN list what is refused, and a SNES
+picture 512 pixels wide (high resolution) is refused too.
 
 Exit status: 0 every pixel matches, 1 some differ, 2 the dump can't be checked (refused as above,
 or unreadable).
@@ -350,18 +354,304 @@ def pce_sprite_line(vram, sprites, y, width):
     return line
 
 
+# ---- Super Nintendo ----
+
+SNES_FIELDS = (
+    "INIDISP OBSEL OAMADD BGMODE MOSAIC BG1SC BG2SC BG3SC BG4SC BG12NBA BG34NBA "
+    "BG1HOFS BG1VOFS BG2HOFS BG2VOFS BG3HOFS BG3VOFS BG4HOFS BG4VOFS "
+    "M7SEL M7A M7B M7C M7D M7X M7Y M7HOFS M7VOFS W12SEL W34SEL WOBJSEL WH0 WH1 WH2 WH3 "
+    "WBGLOG WOBJLOG TM TS TMW TSW CGWSEL CGADSUB COLDATA SETINI"
+).split()
+# The background modes drawn, and each background's bits a pixel
+SNES_BPP = {0: (2, 2, 2, 2), 1: (4, 4, 2), 3: (8, 4), 7: (8,)}
+# OBSEL's sprite sizes: (width, height) of the small and the large ones
+SPRITE_SIZES = (
+    ((8, 8), (16, 16)), ((8, 8), (32, 32)), ((8, 8), (64, 64)), ((16, 16), (32, 32)),
+    ((16, 16), (64, 64)), ((32, 32), (64, 64)), ((16, 32), (32, 64)), ((16, 32), (32, 32)),
+)
+SPRITES, BACKDROP = 4, 5  # Layers 0 to 3 are the backgrounds
+
+# As GENESIS_UNDRAWN, tested on each row of registers.bin (a dict of SNES_FIELDS)
+SNES_UNDRAWN = (
+    ("background mode 2, 4, 5 or 6", lambda r: r["BGMODE"] & 7 not in SNES_BPP),
+    ("interlace", lambda r: r["SETINI"] & 0x01),
+    ("sprite interlace", lambda r: r["SETINI"] & 0x02),
+    ("239 lines", lambda r: r["SETINI"] & 0x04),
+    ("pseudo-hires", lambda r: r["SETINI"] & 0x08),
+    ("Mode 7's EXTBG", lambda r: r["SETINI"] & 0x40),
+    ("direct colour", lambda r: r["CGWSEL"] & 1 and r["BGMODE"] & 7 in (3, 7)),
+)
+
+
+def snes_order(mode, bg3_in_front):
+    """The (layer, priority) pairs of a mode, back to front (the strings are front to back)."""
+    order = {
+        0: "S3 1H 2H S2 1L 2L S1 3H 4H S0 3L 4L",
+        1: "3H S3 1H 2H S2 1L 2L S1 S0 3L" if bg3_in_front else "S3 1H 2H S2 1L 2L S1 3H S0 3L",
+        3: "S3 1H S2 2H S1 1L S0 2L",
+        7: "S3 S2 S1 1L S0",
+    }[mode]
+    return [
+        (SPRITES, int(c[1])) if c[0] == "S" else (int(c[0]) - 1, int(c[1] == "H"))
+        for c in reversed(order.split())
+    ]
+
+
+def snes_planes(vram, address, bpp, cache):
+    """The 8 pixels of a tile row whose first plane pair is at word `address`, left to right."""
+    key = address, bpp
+    if key not in cache:
+        words_ = [vram[(address + plane * 4) & 0x7FFF] for plane in range(0, bpp, 2)]
+        cache[key] = [
+            sum(((w >> 7 - x & 1) | (w >> 15 - x & 1) << 1) << 2 * i for i, w in enumerate(words_))
+            for x in range(8)
+        ]
+    return cache[key]
+
+
+def snes_background(vram, r, n, row, cache):
+    """Background n's (pixel value, colour index, priority) at each of the 256 columns."""
+    mode = r["BGMODE"] & 7
+    bpp = SNES_BPP[mode][n]
+    screen = r[f"BG{n + 1}SC"]
+    names = (r["BG12NBA"] if n < 2 else r["BG34NBA"]) >> 4 * (n & 1) & 15
+    size = 16 if r["BGMODE"] >> 4 + n & 1 else 8
+    line, xs = row + 1, range(256)
+    mosaic = r["MOSAIC"] >> 4
+    if r["MOSAIC"] >> n & 1 and mosaic:
+        xs = [x - x % (mosaic + 1) for x in xs]
+        line = row - row % (mosaic + 1) + 1
+    y = line + r[f"BG{n + 1}VOFS"]
+    hofs, out = r[f"BG{n + 1}HOFS"], []
+    for x in xs:
+        x += hofs
+        tx, ty = x // size, y // size
+        at = (screen >> 2 << 10) + (tx & 31) + ((ty & 31) << 5)
+        if screen & 1:
+            at += (tx >> 5 & 1) << 10
+        if screen & 2:
+            at += (ty >> 5 & 1) << (11 if screen & 1 else 10)
+        entry = vram[at & 0x7FFF]
+        px = size - 1 - x % size if entry >> 14 & 1 else x % size
+        py = size - 1 - y % size if entry >> 15 & 1 else y % size
+        tile = (entry & 0x3FF) + (px >> 3) + ((py >> 3) << 4)
+        value = snes_planes(vram, (names << 12) + (tile & 0x3FF) * bpp * 4 + (py & 7), bpp, cache)[px & 7]
+        colour = value if bpp == 8 else value + (entry >> 10 & 7) * (1 << bpp) + (n * 32 if mode == 0 else 0)
+        out.append((value, colour, entry >> 13 & 1))
+    return out
+
+
+def snes_mode7(vram, r, row):
+    """As snes_background, for Mode 7's one background."""
+    def s13(v):
+        return ((v & 0x1FFF) ^ 0x1000) - 0x1000
+
+    def s16(v):
+        return ((v & 0xFFFF) ^ 0x8000) - 0x8000
+
+    def clip(v):
+        return v | ~0x3FF if v & 0x2000 else v & 0x3FF
+
+    y, xs = row + 1, list(range(256))
+    mosaic = r["MOSAIC"] >> 4
+    if r["MOSAIC"] & 1 and mosaic:
+        xs = [x - x % (mosaic + 1) for x in xs]
+        y = row - row % (mosaic + 1) + 1
+    if r["M7SEL"] & 2:
+        y = 255 - y
+    a, b, c, d = (s16(r["M7" + k]) for k in "ABCD")
+    cx, cy = s13(r["M7X"]), s13(r["M7Y"])
+    h, v = clip(s13(r["M7HOFS"]) - cx), clip(s13(r["M7VOFS"]) - cy)
+    base_x = ((a * h) & ~63) + ((b * v) & ~63) + ((b * y) & ~63) + (cx << 8)
+    base_y = ((c * h) & ~63) + ((d * v) & ~63) + ((d * y) & ~63) + (cy << 8)
+    out = []
+    for x in xs:
+        if r["M7SEL"] & 1:
+            x = 255 - x
+        px, py = (base_x + a * x) >> 8, (base_y + c * x) >> 8
+        outside = (px | py) & ~1023
+        tile = vram[(py >> 3 & 127) << 7 | (px >> 3 & 127)] & 255
+        if outside and r["M7SEL"] >> 6 == 3:
+            tile = 0
+        value = vram[tile << 6 | (py & 7) << 3 | px & 7] >> 8
+        if outside and r["M7SEL"] >> 6 == 2:
+            value = 0
+        out.append((value, value, 0))
+    return out
+
+
+def snes_sprites(vram, oam, r, row, cache):
+    """The row's sprite pixels: (colour index, priority) each, (0, -1) where there is none."""
+    line = [(0, -1)] * 256
+    first = (r["OAMADD"] >> 1) & 127 if r["OAMADD"] >> 15 else 0
+    small_large = SPRITE_SIZES[r["OBSEL"] >> 5]
+    found = []
+    for k in range(128):
+        i = (first + k) & 127
+        high = oam[512 + i // 4] >> (i % 4 * 2) & 3
+        x = oam[4 * i] - ((high & 1) << 8)
+        width, height = small_large[high >> 1]
+        dy = (row - oam[4 * i + 1]) & 255
+        if dy < height and (x + width > 0 or x == -256):
+            found.append((i, x, dy, width, height))
+            if len(found) == 32:
+                break
+    tiles = []
+    for i, x, dy, width, height in reversed(found):  # fetched from the last sprite in range on
+        tile, attributes = oam[4 * i + 2], oam[4 * i + 3]
+        if attributes & 0x80:
+            dy = height - 1 - dy if width == height else dy // width * width + width - 1 - dy % width
+        base = ((r["OBSEL"] & 7) << 13) + ((((r["OBSEL"] >> 3) & 3) + 1) << 12 if attributes & 1 else 0)
+        for s in range(width // 8):
+            if -8 < x + 8 * s < 256:
+                column = width // 8 - 1 - s if attributes & 0x40 else s
+                number = ((tile & 0xF0) + ((dy >> 3) << 4)) & 0xF0 | (tile + column) & 15
+                tiles.append((x + 8 * s, base + number * 16 + (dy & 7), attributes))
+    for x, address, attributes in tiles[:34]:
+        pixels = snes_planes(vram, address, 4, cache)
+        for i in range(8):
+            value = pixels[7 - i if attributes & 0x40 else i]
+            if value and 0 <= x + i < 256:
+                line[x + i] = 128 + (attributes >> 1 & 7) * 16 + value, attributes >> 4 & 3
+    return line
+
+
+def snes_window(r, layer):
+    """Whether each column is inside layer's window (BACKDROP: the colour window)."""
+    select = (r["W12SEL"], r["W34SEL"], r["WOBJSEL"])[layer // 2] >> 4 * (layer & 1) & 15
+    logic = (r["WBGLOG"] >> 2 * layer if layer < 4 else r["WOBJLOG"] >> 2 * (layer - 4)) & 3
+    windows = [
+        [(r[f"WH{2 * k}"] <= x <= r[f"WH{2 * k + 1}"]) != bool(select >> 2 * k & 1) for x in range(256)]
+        for k in (0, 1)
+        if select >> 2 * k + 1 & 1
+    ]
+    if not windows:
+        return [False] * 256
+    if len(windows) == 1:
+        return windows[0]
+    return [
+        (a or b, a and b, a != b, a == b)[logic] for a, b in zip(*windows)
+    ]
+
+
+def snes_row(vram, cgram, oam, r, row, cache):
+    """A row's colours as 5-bit (red, green, blue), with Snes9x's colour math: it dims both
+    colours to the brightness first, rounding each, clips a sum at the dimmed white, and before
+    halving a difference clears the subtracted colour's lowest red and blue bit (the harness's
+    docs/dump.md, "Super Nintendo")."""
+    mode = r["BGMODE"] & 7
+    brightness = r["INIDISP"] & 15
+
+    def dim(colour):
+        return tuple(round(c * brightness / 15) for c in colour)
+
+    def rgb(word):
+        return dim((word & 31, word >> 5 & 31, word >> 10 & 31))
+
+    sprites = snes_sprites(vram, oam, r, row, cache)
+    layers = {}
+
+    def screen(enabled, windowed):
+        colours, sources = [0] * 256, [BACKDROP] * 256
+        for layer, priority in snes_order(mode, r["BGMODE"] >> 3 & 1):
+            if not enabled >> layer & 1:
+                continue
+            if layer == SPRITES:
+                pixels = [(c, 1) if p == priority else (0, 0) for c, p in sprites]
+            else:
+                if layer not in layers:
+                    layers[layer] = (snes_mode7(vram, r, row) if mode == 7
+                                     else snes_background(vram, r, layer, row, cache))
+                pixels = [(c, 1) if v and p == priority else (0, 0) for v, c, p in layers[layer]]
+            hidden = snes_window(r, layer) if windowed >> layer & 1 else [False] * 256
+            for x, (colour, shown) in enumerate(pixels):
+                if shown and not hidden[x]:
+                    colours[x], sources[x] = colour, layer
+        return colours, sources
+
+    main, main_sources = screen(r["TM"], r["TMW"])
+    sub, sub_sources = screen(r["TS"], r["TSW"])
+    fixed = rgb(r["COLDATA"])
+    white = dim((31, 31, 31))
+    colour_window = snes_window(r, BACKDROP)
+
+    def region(setting, x):
+        return (False, not colour_window[x], colour_window[x], True)[setting]
+
+    out = []
+    for x in range(256):
+        a = (0, 0, 0) if region(r["CGWSEL"] >> 6 & 3, x) else rgb(cgram[main[x]])
+        source = main_sources[x]
+        math = r["CGADSUB"] >> min(source, BACKDROP) & 1 and not region(r["CGWSEL"] >> 4 & 3, x)
+        if source == SPRITES and main[x] < 192:  # sprite palettes 0 to 3 take no colour math
+            math = False
+        if not math:
+            out.append(a)
+            continue
+        if r["CGWSEL"] & 2:  # the sub screen, or the fixed colour where it shows the backdrop
+            halve = sub_sources[x] != BACKDROP
+            b = rgb(cgram[sub[x]]) if halve else fixed
+        else:
+            halve, b = True, fixed
+        halve = halve and not region(r["CGWSEL"] >> 6 & 3, x) and r["CGADSUB"] & 64
+        if r["CGADSUB"] & 128:
+            if halve:
+                b = (b[0] & ~1, b[1], b[2] & ~1)
+            v = [max(p - q, 0) for p, q in zip(a, b)]
+        else:
+            v = [p + q for p, q in zip(a, b)]
+        out.append(tuple(c >> 1 for c in v) if halve else tuple(min(c, w) for c, w in zip(v, white)))
+    return out
+
+
+def snes(files, width, height):
+    registers = files["registers.bin"]
+    if len(registers) != height * 90:
+        raise ValueError("registers.bin doesn't have a row per screenshot row")
+    if width != 256:
+        raise ValueError(f"the picture is {width} wide: high resolution, which this check doesn't draw")
+    lines = Lines(files, height, "<")
+    memories, cache = {}, {}
+    picture = []
+    for row in range(height):
+        r = dict(zip(SNES_FIELDS, struct.unpack_from("<45H", registers, row * 90)))
+        if r["INIDISP"] & 0x80:  # forced blank: black, whatever the other registers hold
+            picture.append(bytes(width * 3))
+            continue
+        refuse_undrawn(SNES_UNDRAWN, r)
+        counts = lines.counts[row]
+        key = counts[0], counts[1], counts[3]
+        if key not in memories:
+            if counts[1] not in {k[1] for k in memories}:
+                cache.clear()  # decoded tiles of other VRAM
+            memories[key] = (
+                words(lines.memory("vram.bin", 1, row), "<"),
+                words(lines.memory("cgram.bin", 0, row), "<"),
+                lines.memory("oam.bin", 3, row),
+            )
+        out = bytearray()
+        for colour in snes_row(*memories[key], r, row, cache):
+            out += bytes(c << 3 | c >> 2 for c in colour)
+        picture.append(bytes(out))
+    return picture
+
+
 # ---- The check ----
 
-# Each console's drawing function, and the files it reads
+# Each console's drawing function, the files it reads, and the bits of each 8-bit channel compared:
+# Snes9x keeps a sixth bit of green through its colour math, so SNES pixels are compared at the
+# PPU's own 5 bits a channel.
 SYSTEMS = {
-    "Genesis": (genesis, ("vram.bin", "cram.bin", "vsram.bin", "registers.bin")),
-    "PC Engine": (pc_engine, ("vram.bin", "palette.bin", "sat.bin", "registers.bin")),
+    "Genesis": (genesis, ("vram.bin", "cram.bin", "vsram.bin", "registers.bin"), 0xFF),
+    "PC Engine": (pc_engine, ("vram.bin", "palette.bin", "sat.bin", "registers.bin"), 0xFF),
+    "SNES": (snes, ("vram.bin", "cgram.bin", "oam.bin", "registers.bin"), 0xF8),
 }
 # What a perLine=yes dump adds, by console
 PER_LINE = {
     "Genesis": ("line-registers.bin", "line-writes.bin", "palette-writes.bin", "vram-writes.bin",
                 "vsram-writes.bin"),
     "PC Engine": ("line-writes.bin", "palette-writes.bin", "vram-writes.bin"),
+    "SNES": ("line-writes.bin", "cgram-writes.bin", "vram-writes.bin", "oam-writes.bin"),
 }
 
 
@@ -374,11 +664,15 @@ def differences(dump):
     console = info.get("console")
     if console not in SYSTEMS:
         raise ValueError(f"can't draw console {console!r}, only {', '.join(SYSTEMS)}")
-    draw, names = SYSTEMS[console]
+    draw, names, bits = SYSTEMS[console]
     if info.get("perLine") == "yes":
         names += PER_LINE[console]
     width, height, screenshot = read_png((dump / "screenshot.png").read_bytes())
     picture = draw({name: (dump / name).read_bytes() for name in names}, width, height)
+    if bits != 0xFF:
+        table = bytes(i & bits for i in range(256))
+        picture = [line.translate(table) for line in picture]
+        screenshot = [line.translate(table) for line in screenshot]
     return [
         (x, y)
         for y in range(height)

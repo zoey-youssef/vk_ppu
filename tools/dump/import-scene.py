@@ -10,7 +10,8 @@ directory, and the scene is then:
     <system>/<SCENE_ID>/assets/    the video memory and registers, and info.txt
     tests/reference/<SCENE_ID>.png the dump's screenshot.png
 
-The repository is public, so info.txt names the recording by its file name, without its path.
+The system's directory is genesis/, pce/ or snes/. The repository is public, so info.txt names the
+recording by its file name, without its path.
 
 A dump with perLine=yes (formatVersion 2) also has the files that say what changed while the picture
 was drawn: the writes to each memory, the writes each line was drawn with, and on Genesis each
@@ -52,6 +53,12 @@ SYSTEMS = {
         "pce",
         {"vram.bin": 65536, "palette.bin": 1024, "sat.bin": 512, "registers.bin": ROWS},
         {"palette-writes.bin": "paletteWrites", "vram-writes.bin": "vramWrites", "line-writes.bin": LINES},
+    ),
+    "SNES": (
+        "snes",
+        {"vram.bin": 65536, "cgram.bin": 512, "oam.bin": 544, "registers.bin": ROWS},
+        {"cgram-writes.bin": "paletteWrites", "vram-writes.bin": "vramWrites",
+         "oam-writes.bin": "oamWrites", "line-writes.bin": LINES},
     ),
 }
 
