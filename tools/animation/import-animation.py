@@ -8,8 +8,10 @@ each frame, named by the recording's frame number: the scene's own frame, then t
 without a gap. Writes <system>/<SCENE>/assets/animation/, which holds only what changes, in the
 layout that the system's README.md ("Animation") describes.
 
-A dump holds the memory as it was at its frame's end, but the game may write some while the picture
-is drawn. What the picture was drawn with is then partly the frame before's. So where a dump doesn't
+A dump holds the memory as it was at its frame's end (perLine=no; a perLine=yes dump is taken only
+when the game changed nothing while the picture was drawn, so that it holds the same), but the game
+may write some while the picture is drawn. What the picture was drawn with is then partly the frame
+before's. So where a dump doesn't
 reproduce its own screenshot (as tools/dump/check-scene.py redraws it), each write since the frame
 before is undone if that brings the redraw closer, down to part of a tile. Every byte is one that the
 video chip held in this frame or the one before. Frames that still differ, because one memory can't show a
@@ -107,19 +109,32 @@ def read_frame(directory, number, console):
     """A dump's files and its screenshot's (width, height, rows)."""
     info = import_scene.read_info(directory / "info.txt")
     keys = dict(info)
-    if keys.get("formatVersion") != import_scene.FORMAT_VERSION:
-        raise ValueError(f"{directory}: formatVersion isn't {import_scene.FORMAT_VERSION}")
+    if keys.get("formatVersion") not in import_scene.FORMAT_VERSIONS:
+        raise ValueError(f"{directory}: formatVersion isn't {' or '.join(import_scene.FORMAT_VERSIONS)}")
     if any(key == "warning" for key, _ in info):
         raise ValueError(f"{directory}: the dump has warnings")
     if keys.get("console") != console or keys.get("frame") != str(number):
         raise ValueError(f"{directory}: not a {console} dump of frame {number}")
-    sizes = import_scene.SYSTEMS[console][1]
+    try:
+        sizes = import_scene.file_sizes(keys)
+    except import_scene.Refused as error:
+        raise ValueError(f"{directory}: {error}") from None
     files = {name: (directory / name).read_bytes() for name in sizes}
     for name, size in sizes.items():
-        if size is None:
-            size = import_scene.number(keys, "rows") * import_scene.number(keys, "rowBytes")
         if len(files[name]) != size:
             raise ValueError(f"{directory}: {name} isn't {size} bytes")
+    # The animation holds memory as each frame ended. A perLine=yes dump holds it as the display
+    # started, which is the same only if nothing changed while the picture was drawn.
+    if any(files[name] for name in sizes if name.endswith("-writes.bin") and name != "line-writes.bin"):
+        raise ValueError(f"{directory}: the game wrote memory while the picture was drawn (perLine=yes),"
+                         " which the animation doesn't hold yet")
+    if "line-registers.bin" in files:
+        rows = files.pop("line-registers.bin")
+        width = import_scene.number(keys, "rowBytes")
+        if any(rows[at : at + 48 : 2] != files["registers.bin"] for at in range(0, len(rows), width)):
+            raise ValueError(f"{directory}: the registers change while the picture is drawn (perLine=yes),"
+                             " which the animation doesn't hold yet")
+    files = {name: data for name, data in files.items() if name in import_scene.SYSTEMS[console][1]}
     return files, check_scene.read_png((directory / "screenshot.png").read_bytes()), keys
 
 
@@ -248,12 +263,14 @@ def pack(system, frames):
 
 
 def import_animation(scene, dumps, root):
-    for console, (directory, sizes) in import_scene.SYSTEMS.items():
+    for console, (directory, sizes, _) in import_scene.SYSTEMS.items():
         assets = root / directory / scene / "assets"
         if (assets / "info.txt").is_file():
             break
     else:
         raise ValueError(f"no scene {scene}")
+    if console not in SYSTEMS:
+        raise ValueError(f"{scene} is a {console} scene, which this doesn't animate")
     out = assets / "animation"
     if out.exists():
         raise ValueError(f"{out} exists: delete it to import the animation again")

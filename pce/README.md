@@ -3,7 +3,7 @@
 The PC Engine's (TurboGrafx-16's) video hardware, `pce/pce.zgal`, is a compute shader that draws a
 frame from the memories of its two chips: the VDC (HuC6270), which makes the picture from 64 KB of
 VRAM, and the VCE (HuC6260), which holds the 512 colours. They're loaded from dumps in the layout
-the game harness's [docs/dump.md](https://github.com/zoey-youssef/game-transformer-harness/blob/b76a84043ec22ec8ca4ad40bee3135d7127b3618/docs/dump.md)
+the game harness's [docs/dump.md](https://github.com/zoey-youssef/game-transformer-harness/blob/4594161ccd7c773e7d585401a7e9648130c1b240/docs/dump.md)
 defines.
 
 It takes two compute passes, neither with shared memory:
@@ -69,6 +69,11 @@ the ones after it, outside this repository, each into a directory named by its n
 for f in $(seq 6375 6494); do gth dump DATA_DIR RECORDING --frame $f --out DUMPS_DIR/$f; done
 tools/animation/import-animation.py gunhed_fortress DUMPS_DIR
 ```
+
+The game harness's cores now dump `perLine=yes` frames, and the import takes one only when the game
+wrote no memory while its picture was drawn (its `*-writes.bin` files are empty). It refuses the
+others, so frames with late writes like the ones above can't be animated from new dumps until it
+learns them ([tools/dump/README.md](../tools/dump/README.md), "`gth dump`").
 
 The files grow with the number of frames: 120 take 69 to 77 KB, most of it the SAT.
 

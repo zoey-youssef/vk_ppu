@@ -12,7 +12,11 @@ directory, and the scene is then:
 
 The repository is public, so info.txt names the recording by its file name, without its path.
 
-A dump is refused, with nothing written, when its formatVersion isn't the one ppu reads, when it
+A dump with perLine=yes (formatVersion 2) also has the files that say what changed while the picture
+was drawn: the writes to each memory, the writes each line was drawn with, and on Genesis each
+line's registers. They are imported with the rest.
+
+A dump is refused, with nothing written, when its formatVersion isn't one that ppu reads, when it
 has warnings, isn't from a recording or a pinned core, lacks a file or has one of the wrong size
 or an unknown one, or when the scene exists already (delete it first to import it again).
 Exit status: 0 imported, 1 refused, 2 usage.
@@ -28,15 +32,26 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# info.txt's formatVersion that ppu reads, as in test/check.py (GTH_FORMAT_VERSION)
-FORMAT_VERSION = "1"
+# info.txt's formatVersions that ppu reads (the harness's docs/dump.md, "Format version"). Version 2
+# added perLine=yes; a perLine=no dump of version 2 has version 1's files.
+FORMAT_VERSIONS = ("1", "2")
 
-# info.txt's console: the system's directory and its files' sizes (None: rows * rowBytes)
+# A file's size: bytes, ROWS (rows * rowBytes), LINES (8 bytes a row) or the info.txt key that
+# counts its 8-byte rows
+ROWS, LINES = "rows", "lines"
+
+# info.txt's console: the system's directory, its files' sizes, and those of its perLine=yes files
 SYSTEMS = {
-    "Genesis": ("genesis", {"vram.bin": 65536, "cram.bin": 128, "vsram.bin": 80, "registers.bin": 24}),
+    "Genesis": (
+        "genesis",
+        {"vram.bin": 65536, "cram.bin": 128, "vsram.bin": 80, "registers.bin": 24},
+        {"line-registers.bin": ROWS, "palette-writes.bin": "paletteWrites",
+         "vram-writes.bin": "vramWrites", "vsram-writes.bin": "vsramWrites", "line-writes.bin": LINES},
+    ),
     "PC Engine": (
         "pce",
-        {"vram.bin": 65536, "palette.bin": 1024, "sat.bin": 512, "registers.bin": None},
+        {"vram.bin": 65536, "palette.bin": 1024, "sat.bin": 512, "registers.bin": ROWS},
+        {"palette-writes.bin": "paletteWrites", "vram-writes.bin": "vramWrites", "line-writes.bin": LINES},
     ),
 }
 
@@ -62,6 +77,25 @@ def number(info, key):
     return int(info[key])
 
 
+def file_sizes(info):
+    """The dump's files, but screenshot.png and info.txt, and each one's size in bytes."""
+    _, sizes, per_line = SYSTEMS[info["console"]]
+    if info.get("perLine") not in ("yes", "no"):
+        raise Refused(f"info.txt's perLine isn't yes or no: {info.get('perLine')!r}")
+    if info["perLine"] == "yes":
+        sizes = {**sizes, **per_line}
+    lengths = {}
+    for name, size in sizes.items():
+        if size == ROWS:
+            size = number(info, "rows") * number(info, "rowBytes")
+        elif size == LINES:
+            size = number(info, "rows") * 8
+        elif isinstance(size, str):
+            size = number(info, size) * 8
+        lengths[name] = size
+    return lengths
+
+
 def png_size(data):
     if data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR" or len(data) < 24:
         raise Refused("screenshot.png isn't a PNG")
@@ -76,8 +110,8 @@ def import_scene(dump, scene, root=ROOT):
     version = dict(pairs).get("formatVersion")
     if version is None:
         raise Refused("info.txt has no formatVersion: dump the frame again with a newer harness")
-    if version != FORMAT_VERSION:
-        raise Refused(f"the dump's formatVersion is {version}, and ppu reads {FORMAT_VERSION}")
+    if version not in FORMAT_VERSIONS:
+        raise Refused(f"the dump's formatVersion is {version}, and ppu reads {', '.join(FORMAT_VERSIONS)}")
     warnings = [value for key, value in pairs if key == "warning"]
     if warnings:
         raise Refused("the dump has warnings: " + "; ".join(warnings))
@@ -85,13 +119,14 @@ def import_scene(dump, scene, root=ROOT):
 
     if info.get("console") not in SYSTEMS:
         raise Refused(f"no scenes for console {info.get('console')!r}, only {', '.join(SYSTEMS)}")
-    system, sizes = SYSTEMS[info["console"]]
+    system = SYSTEMS[info["console"]][0]
     if not info.get("recording"):
         raise Refused("info.txt names no recording")
     if not re.fullmatch(r"[0-9a-f]{40}", info.get("pin", "")):
         raise Refused(f"the core isn't a pinned build (pin={info.get('pin')})")
     number(info, "frame")
     size = (number(info, "width"), number(info, "height"))
+    sizes = file_sizes(info)
 
     names = {path.name for path in dump.iterdir()}
     expected = {*sizes, "screenshot.png", "info.txt"}
@@ -103,8 +138,6 @@ def import_scene(dump, scene, root=ROOT):
         )
     files = {name: (dump / name).read_bytes() for name in sizes}
     for name, length in sizes.items():
-        if length is None:
-            length = number(info, "rows") * number(info, "rowBytes")
         if len(files[name]) != length:
             raise Refused(f"{name} is {len(files[name])} bytes, not {length}")
     screenshot = (dump / "screenshot.png").read_bytes()

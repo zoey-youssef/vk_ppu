@@ -7,7 +7,7 @@ the emulator's own picture of that frame.
 | System | Tool |
 | --- | --- |
 | Genesis cartridges | the game harness's `gth dump` (below) |
-| PC Engine HuCards | `gth dump`; `mesen-dump.lua` for a frame that changes registers mid-frame (below) |
+| PC Engine HuCards | `gth dump` (below) |
 | Sega CD | `genesis-savestate.rkt` and `gpgx-frame/gpgx-dump.sh` ([genesis.md](genesis.md)), until the harness dumps Sega CD frames |
 | PC Engine CD, SNES | `mesen-dump.lua`, a [Mesen 2](https://www.mesen.ca) script (below) |
 | NES | `gth dump`, once ppu renders NES frames (plan V5) |
@@ -20,35 +20,44 @@ deterministically. Its `gth dump` command replays a recording to a frame (or run
 power-on, for test ROMs) and writes the frame's video memory and registers, with
 `screenshot.png` (the core's own frame) and `info.txt`. Its [docs/dump.md][gth-dump] is the
 interface and defines the formats: the command line, every key of `info.txt`, and every file of
-a [Genesis][gth-genesis] and a [PC Engine][gth-pce] dump. `info.txt`'s `formatVersion` goes up when a format changes; ppu reads version 1. In short:
+a [Genesis][gth-genesis] and a [PC Engine][gth-pce] dump. `info.txt`'s `formatVersion` goes up when a
+format changes; ppu reads versions 1 and 2. In short:
 
-- Memory and registers are the frame's end values (`perLine=no` in `info.txt`), so a frame that
-  changes registers or palette mid-frame (a raster split) shows only its final values, and no
-  palette writes file is written. Use Mesen for such a PC Engine frame.
-- The same goes for video memory. Truxton uploads animation tiles while the picture is drawn, so
-  in some of its frames VRAM already holds a sprite's next tiles and doesn't match
-  `screenshot.png`. `--scan` doesn't flag these frames (`hint` is 0 in all of them), but
-  `check-scene.py` finds them ("Importing a scene" below).
+- Our core forks log what changes while the picture is drawn, so their dumps are `perLine=yes`
+  (version 2, the harness's ["Mid-frame changes"][gth-lines]). The memory files hold the memory as
+  the display started, `*-writes.bin` lists every later write that changed it, `line-writes.bin`
+  says how many of those writes each line was drawn with, and the register rows hold each line's
+  registers (on Genesis in `line-registers.bin`; `registers.bin` is line 0's). A raster split, or
+  Truxton's animation tiles uploaded while the picture is drawn, are then in the dump.
+- A `perLine=no` dump (version 1, or a core without the log) holds only the frame's end, so a frame
+  that changes memory or registers while it is drawn doesn't match its screenshot. `--scan` doesn't
+  flag these frames, but `check-scene.py` finds them ("Importing a scene" below).
 - PC Engine `registers.bin` has a row per screenshot row. `gth dump` sets pce_fast's framing to
   Mesen's (242 rows from VDC line 14), so rows line up with Mesen dumps.
 - `--scan` writes per-frame counters (sprites, H40, hscroll mode, window, raster interrupt) to
   pick frames from a recording.
 
+The renderers draw a scene from its memory files and register rows only, so a scene's frame must
+not write memory while it is drawn (its `*-writes.bin` files empty) until they apply the writes.
+`import-animation.py` takes a `perLine=yes` dump only when nothing changed while it was drawn
+(no writes, and on Genesis every line's registers those of `registers.bin`): it holds the memory as
+each frame ended.
+
 `tools/dump/test/harness-check.sh` checks it in CI ("Checking `gth dump`" below).
 
-[gth-dump]: https://github.com/zoey-youssef/game-transformer-harness/blob/b76a84043ec22ec8ca4ad40bee3135d7127b3618/docs/dump.md
-[gth-genesis]: https://github.com/zoey-youssef/game-transformer-harness/blob/b76a84043ec22ec8ca4ad40bee3135d7127b3618/docs/dump.md#genesis
-[gth-pce]: https://github.com/zoey-youssef/game-transformer-harness/blob/b76a84043ec22ec8ca4ad40bee3135d7127b3618/docs/dump.md#pc-engine
+[gth-dump]: https://github.com/zoey-youssef/game-transformer-harness/blob/4594161ccd7c773e7d585401a7e9648130c1b240/docs/dump.md
+[gth-genesis]: https://github.com/zoey-youssef/game-transformer-harness/blob/4594161ccd7c773e7d585401a7e9648130c1b240/docs/dump.md#genesis
+[gth-pce]: https://github.com/zoey-youssef/game-transformer-harness/blob/4594161ccd7c773e7d585401a7e9648130c1b240/docs/dump.md#pc-engine
+[gth-lines]: https://github.com/zoey-youssef/game-transformer-harness/blob/4594161ccd7c773e7d585401a7e9648130c1b240/docs/dump.md#mid-frame-changes
 
 ### Importing a scene
 
 A scene is one frame of a game for a renderer to match: its video memory and registers, and the
 emulator's picture of it.
 
-1. Pick a frame. `--scan` gives each frame's counters as CSV. Skip frames whose `hint` is 1, on
-   every system: they may change registers mid-frame. A frame can still differ from its
-   screenshot with `hint` 0, as some Genesis ones do (the video memory limit above); step 3
-   catches those.
+1. Pick a frame. `--scan` gives each frame's counters as CSV. On Genesis, prefer frames whose
+   `hint` is 0: a frame that changes registers mid-frame redraws in step 3, but the Genesis
+   renderer draws one set of registers for the whole frame.
 
    ```sh
    gth dump DATA_DIR RECORDING --scan --out scan.csv
@@ -64,9 +73,11 @@ emulator's picture of it.
    tools/dump/check-scene.py DUMP_DIR
    ```
 
-   It redraws the frame and must report 0 different pixels (exit 0). Otherwise pick another frame:
-   - Exit 1, some pixels differ: the game changed something while the picture was drawn, so no
-     renderer could match it.
+   It redraws the frame, line by line from a `perLine=yes` dump's rows and writes, and must
+   report 0 different pixels (exit 0). Otherwise pick another frame:
+   - Exit 1, some pixels differ: the memory isn't what the picture was drawn with (in a
+     `perLine=no` dump, the game changed something while the picture was drawn), so no renderer
+     could match it.
    - Exit 2, the dump can't be checked: its registers turn on a feature the check doesn't draw,
      which the message names (shadow/highlight, say), or a file is unreadable.
 4. Import it under a scene id, `<game>_<scene>` in lower-case letters, digits and underscores:
@@ -75,13 +86,13 @@ emulator's picture of it.
    tools/dump/import-scene.py DUMP_DIR truxton_fortress
    ```
 
-   This writes `genesis/truxton_fortress/assets/` (`pce/` for the PC Engine: the memory files and
-   `info.txt`) and `tests/reference/truxton_fortress.png`. `info.txt` keeps the
+   This writes `genesis/truxton_fortress/assets/` (`pce/` for the PC Engine: the memory files, a
+   `perLine=yes` dump's per-line files, and `info.txt`) and `tests/reference/truxton_fortress.png`. `info.txt` keeps the
    recording's file name and frame, and drops its path.
 5. Commit both. The system's `games.mk` lists a scene only once its renderer can draw it.
 
 Both scripts need only Python 3. `import-scene.py` doesn't run the check itself. It writes
-nothing and exits with 1 when the dump's `formatVersion` isn't 1, or is missing (dump the frame
+nothing and exits with 1 when the dump's `formatVersion` isn't 1 or 2, or is missing (dump the frame
 again with the harness CI pins), when it has warnings, isn't from a recording or a pinned core, or
 has a missing, unknown or wrongly sized file, and when the scene exists already (delete it first
 to import it again). `make test-tools` runs their tests
@@ -97,25 +108,25 @@ It builds the Genesis test ROM (`test/genesis-test-rom.rkt`, plain and `--animat
 Engine one (`test/pce-test.s`, as in "Checking the script" below), dumps them with `gth dump
 --rom` and checks the dumps with `test/check.py gth-genesis` and `gth-pce`:
 
-- `info.txt`: the format version, the console, the core, a pinned build (`pin`), `perLine=no`, no
-  warnings, and for the PC Engine the framing options, `firstLine=14`, 242 rows of 32 bytes.
+- `info.txt`: the format version, the console, the core, a pinned build (`pin`), `perLine=yes`, no
+  warnings, the write counts, and for the PC Engine the framing options, `firstLine=14`, 242 rows of
+  32 bytes.
 - Genesis: every byte of VRAM, CRAM, VSRAM and the 24 registers against the ROM's patterns (the
-  animated ROM's CRAM entry 1 aside), and a 320x224 screenshot in CRAM's colours only (Genesis
-  Plus GX's 5- and 6-bit widening), at least 16 of them. The animated ROM's CRAM must differ
-  between frames 30 and 31.
-- PC Engine: what holds at the frame's end (the raster handler's `BXR` and `BYR`, the vertical
-  blank's VRAM, colour and SAT writes, all from this frame's counter), every register row, blank
-  rows outside the display, and the screenshot's edges against the scroll each line was drawn
-  with: the counter's until line 100, the raster split's from it. The tile-row check leaves out
-  the boundary between lines 100 and 101: pce_fast applies the handler's `BYR` at line 100 only
-  when its write beats the line's render point, which varies with the frame (Mesen always does),
-  and draws line 101 from `Y = 1` (Mesen: 2). The script checks frames 10 to 18 for this.
+  animated ROM's CRAM entry 1 aside), no writes while the picture is drawn, every line's registers
+  and scrolls, and a 320x224 screenshot in CRAM's colours only (Genesis Plus GX's 5- and 6-bit
+  widening), at least 16 of them. The animated ROM's CRAM must differ between frames 30 and 31.
+- PC Engine: the memory at the display's start (the vertical blank's VRAM, colour and SAT writes,
+  all from this frame's counter, and the raster handler's VRAM word still the last frame's), the
+  raster handler's VRAM and palette writes on line 100 (only those that change a value), every
+  register row and the writes each was drawn with, blank rows outside the display, and the
+  screenshot's edges against each row's scroll. pce_fast applies the handler's `BYR` at line 100
+  only when its write beats the line's render point, which varies with the frame (Mesen always
+  does), and draws line 101 from `Y = 1` (Mesen: 2); the rows say which. The script checks frames
+  10 to 18 for this.
 - That a screenshot from another frame fails both checks, and a missing or other format version
   fails.
-- `check-scene.py` (above): it redraws the Genesis frames exactly, reports a screenshot from
-  another frame, and refuses the PC Engine ROM's grayscale. Two variants of that ROM without
-  grayscale differ only in the raster split: it redraws the one without exactly, and reports the
-  one with.
+- `check-scene.py` (above): it redraws the Genesis frames and the PC Engine ROM's raster split
+  exactly, reports a screenshot from another frame, and refuses the PC Engine ROM's grayscale.
 
 GTH_DATA is a harness data directory with the cores fetched. From a checkout of
 [game-transformer-harness](https://github.com/zoey-youssef/game-transformer-harness) at the
@@ -137,8 +148,9 @@ with a notice that it was skipped. To move CI to a newer
 harness, change `HARNESS_SHA` (and the uv version, if the harness's changed) and the commit in the
 links to the harness's docs, which `harness-check.sh` compares with it. If the harness
 raised `formatVersion`, the check fails until `GTH_FORMAT_VERSION` in `test/check.py` follows, and
-`FORMAT_VERSION` in `import-scene.py` (which `tools/animation/import-animation.py` uses too) with
-it: first check what changed against everything here that reads a dump.
+`FORMAT_VERSIONS` in `import-scene.py` (which `tools/animation/import-animation.py` uses too) with
+it: first check what changed against everything
+here that reads a dump.
 
 ## Games, BIOS files and licensing
 

@@ -54,6 +54,17 @@ class Frame(unittest.TestCase):
         self.write(rectangles)
         return tool.differences(self.dump)
 
+    def per_line(self, rows, writes, counts):
+        """Makes the dump perLine=yes: `writes` maps a writes file to its (line, index, value) rows,
+        and `counts(y)` gives row y's four counts of line-writes.bin."""
+        for name, rows_of in writes.items():
+            data = b"".join(struct.pack("<4H", line, 0, index, value) for line, index, value in rows_of)
+            (self.dump / name).write_bytes(data)
+        (self.dump / "line-writes.bin").write_bytes(
+            b"".join(struct.pack("<4H", *counts(y)) for y in range(rows)))
+        info = self.dump / "info.txt"
+        info.write_text(info.read_text() + "perLine=yes\n")
+
     def run_script(self):
         command = [sys.executable, str(SCRIPT), str(self.dump)]
         return subprocess.run(command, capture_output=True, text=True)
@@ -232,6 +243,32 @@ class Genesis(Frame):
             self.cram[1] = colour
             self.assertEqual(len(self.differences(*picture)), 128)
 
+    def test_per_line(self):
+        """Colour 1 turns green from line 12, the backdrop blue from line 100, and the sprite goes
+        off the screen from line 12: its list is read a line early, from field 3's VRAM."""
+        self.cell(0xE000, 2, 1, 1)
+        self.sprites((48, 8, 0, 3))
+        picture = [(x, 8, 8, 4, RED) for x in (16, 272)] + [(x, 12, 8, 4, GREEN) for x in (16, 272)]
+        picture += [(48, 8, 8, 4, BLUE), (0, 100, 320, 124, BLUE)]
+        self.write(picture)
+        rows = []
+        for y in range(224):
+            reg = list(self.reg)
+            reg[7] = 3 if y >= 100 else 0
+            rows.append(struct.pack("<32H", *reg, *[0] * 8))
+        (self.dump / "line-registers.bin").write_bytes(b"".join(rows))
+        writes = {"palette-writes.bin": [(11, 1, 0x0E0)], "vram-writes.bin": [(11, 0xA800 // 2, 0)],
+                  "vsram-writes.bin": []}
+        self.per_line(224, writes, lambda y: (y >= 12, y >= 11, 0, y >= 12))
+        self.assertEqual(tool.differences(self.dump), [])
+        self.assertEqual(self.run_script().returncode, 0)
+        # Field 1's count for the sprite list draws no sprite on line 11
+        self.per_line(224, writes, lambda y: (y >= 12, y >= 11, 0, y >= 11))
+        self.assertEqual(tool.differences(self.dump), [(x, 11) for x in range(48, 56)])
+        # Counts past the end of a writes file
+        self.per_line(224, writes, lambda y: (y >= 12, 2 * (y >= 11), 0, y >= 12))
+        self.assertEqual(self.run_script().returncode, 2)
+
     def test_unreadable(self):
         self.assertEqual(self.run_script().returncode, 2)
         self.write([])
@@ -351,6 +388,20 @@ class PCEngine(Frame):
             ),
             [],
         )
+
+    def test_per_line(self):
+        """The first column of tiles is red, colour 1. It turns blue from row 60, and map row 9
+        (rows 82 to 89) green from row 70."""
+        self.vram[0:1024:32] = [64] * 32
+        picture = [(0, 10, 8, 50, RED), (0, 60, 8, 174, BLUE), (0, 82, 8, 8, GREEN)]
+        self.write(picture)
+        writes = {"palette-writes.bin": [(73, 1, 0o007)], "vram-writes.bin": [(83, 9 * 32, 65)]}
+        self.per_line(242, writes, lambda y: (y >= 60, y >= 70, 0, 0))
+        self.assertEqual(tool.differences(self.dump), [])
+        self.assertEqual(self.run_script().returncode, 0)
+        # Without the counts, the frame's start is drawn throughout
+        (self.dump / "line-writes.bin").write_bytes(bytes(242 * 8))
+        self.assertEqual(len(tool.differences(self.dump)), 8 * 174)
 
     def test_changed_after_drawing(self):
         self.sprites((24, 32, 32, 0))

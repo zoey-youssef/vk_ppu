@@ -75,6 +75,12 @@ for f in $(seq 1125 1244); do gth dump DATA_DIR RECORDING --frame $f --out DUMPS
 tools/animation/import-animation.py truxton_fortress DUMPS_DIR
 ```
 
+The game harness's cores now dump `perLine=yes` frames, and the import takes one only when the game
+wrote no memory while its picture was drawn (its `*-writes.bin` files are empty) and every line's
+registers are `registers.bin`'s. It refuses the others, so frames with late writes like the ones above
+can't be animated from new dumps until it learns them
+([tools/dump/README.md](../tools/dump/README.md), "`gth dump`").
+
 The files grow with the number of frames: 120 take 50 to 115 KB.
 
 ## Supported

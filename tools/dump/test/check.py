@@ -8,8 +8,9 @@ game harness's `gth dump --rom` (gth-genesis, gth-pce; run by harness-check.sh).
     check.py gth-pce <dump-dir>
 
 The expected values follow from what snes-test.s, pce-test.s and genesis-test-rom.rkt write; see
-their header comments. A `gth dump` holds the memory and registers at the frame's end, so the
-gth modes check only what holds then (the harness's docs/dump.md, "Files").
+their header comments. A `gth dump` of formatVersion 2 says what each line was drawn with: the
+memory at the display's start, the writes after it, and each line's registers (the harness's
+docs/dump.md, "Mid-frame changes").
 """
 
 import struct
@@ -284,21 +285,35 @@ def check_pce(directory):
 
 # info.txt's formatVersion that ppu reads: the harness raises it when a format changes (its
 # docs/dump.md, "Format version"). Moving to a new one means checking every reader here against it:
-# this file, check-scene.py, import-scene.py and the renderers.
-GTH_FORMAT_VERSION = "1"
+# this file, check-scene.py, import-scene.py, import-animation.py and the renderers.
+GTH_FORMAT_VERSION = "2"
 
 
-# gth dump (harness-check.sh). Both modes check info.txt's common keys: the format version, the
-# core, a pinned build, frame-end values, no warnings.
+# gth dump (harness-check.sh). Every mode checks info.txt's common keys: the format version, the
+# core, a pinned build, the per-line files (the cores log every line), no warnings.
 def gth_info(directory, console, core):
     meta = info(directory)
     expect("formatVersion", meta.get("formatVersion"), [GTH_FORMAT_VERSION])
     expect("console", meta.get("console"), [console])
     expect("core", meta.get("core"), [core])
     expect("pin is the cores.lock build", meta.get("pin", ["unpinned"])[0] not in ("", "unpinned"), True)
-    expect("perLine", meta.get("perLine"), ["no"])
+    expect("perLine", meta.get("perLine"), ["yes"])
     expect("warnings", meta.get("warning"), None)
     return meta
+
+
+def gth_writes(directory, meta, name, key):
+    """A writes file's rows as (line, dot, index, value), checked against info.txt's count."""
+    data = read(directory, name)
+    expect(f"{name} size", len(data), 8 * int(meta.get(key, ["-1"])[0]))
+    return [struct.unpack_from("<4H", data, at) for at in range(0, len(data) - len(data) % 8, 8)]
+
+
+def gth_line_writes(directory, meta):
+    """line-writes.bin's rows: how many of each memory's writes each row was drawn with."""
+    data = read(directory, "line-writes.bin")
+    expect("line-writes.bin size", len(data), 8 * int(meta.get("rows", ["-1"])[0]))
+    return [struct.unpack_from("<4H", data, at) for at in range(0, len(data) - len(data) % 8, 8)]
 
 
 def genesis_word(data, i):
@@ -334,9 +349,22 @@ GENESIS_REGISTERS = bytes([0x04, 0x44, 0x30, 0x3C, 0x07, 0x6C, 0x00, 0x21, 0x00,
 def check_gth_genesis(directory):
     """genesis-test-rom.rkt's ROM, or its --animated variant, which differs only in CRAM entry 1
     (any value; harness-check.sh compares two frames of it)."""
-    gth_info(directory, "Genesis", "genesis_plus_gx")
+    meta = gth_info(directory, "Genesis", "genesis_plus_gx")
+    expect("rows, rowBytes", [meta.get(k) for k in ("rows", "rowBytes")], [["224"], ["64"]])
     vram, cram = read(directory, "vram.bin"), read(directory, "cram.bin")
     vsram, registers = read(directory, "vsram.bin"), read(directory, "registers.bin")
+    # The ROM writes nothing while the picture is drawn: every line has registers.bin, the scrolls
+    # in VRAM's hscroll table and VSRAM, and no writes
+    for name, key in (("palette-writes.bin", "paletteWrites"), ("vram-writes.bin", "vramWrites"),
+                      ("vsram-writes.bin", "vsramWrites")):
+        expect(name, gth_writes(directory, meta, name, key), [])
+    expect("line-writes.bin rows", set(gth_line_writes(directory, meta)), {(0, 0, 0, 0)})
+    hscroll = (GENESIS_REGISTERS[13] & 0x3F) << 10  # register 11 mode 3: a pair of words a line
+    for y, row in enumerate(rows(read(directory, "line-registers.bin"), list(range(32)))):
+        scrolls = [genesis_word(vram, hscroll // 2 + y * 2 + k) for k in (0, 1)]
+        scrolls += [genesis_word(vsram, k) for k in (0, 1)]
+        expect(f"line-registers.bin row {y}", [row[i] for i in range(32)],
+               list(GENESIS_REGISTERS) + scrolls + [0] * 4)
     expect("vram.bin", vram, b"".join(((i * 0x0103) & 0xFFFF).to_bytes(2, "big") for i in range(32768)))
     expected_cram = [(i * 0x0246) & 0x0EEE for i in range(64)]
     expect("cram.bin size", len(cram), 128)
@@ -355,9 +383,8 @@ def check_gth_genesis(directory):
 
 
 def check_gth_pce(directory):
-    """pce-test.s at the frame's end: after the raster handler (BXR = c + 12, BYR = 0) and the
-    vertical-blank uploads. The screenshot is drawn line by line, so its scroll changes at line
-    100, which the register rows (all frame-end values) don't show."""
+    """pce-test.s as each line was drawn: the memory at the display's start, the raster handler's
+    writes on line 100 (VDC line 128), and each row's registers."""
     meta = gth_info(directory, "PC Engine", "mednafen_pce_fast")
     expect("framing options", meta.get("coreOptions"),
            ["pce_fast_initial_scanline=0,pce_fast_last_scanline=241"])
@@ -368,13 +395,26 @@ def check_gth_pce(directory):
     expect("sizes", (len(vram), len(palette), len(sat)), (65536, 1024, 512))
     c = vram[0xE000]
     expect("frame counter is running", c >= 3, True)
-    # $7000 and colour 100 from vertical blank, and the raster handler's $7001, all this frame's
-    expect("VRAM words $7000-$7001", vram[0xE000:0xE004], bytes([c] * 4))
+    # $7000 and colour 100 from vertical blank, this frame's; the raster handler's $7001 comes later
+    expect("VRAM word $7000", vram[0xE000:0xE002], bytes([c, c]))
+    expect("VRAM word $7001", vram[0xE002:0xE004], bytes([(c - 1) & 0xFF] * 2))
     expect("VRAM word $7002", vram[0xE004:0xE006], bytes([c, c]))
     expect("colour 100", palette[200:202], bytes([c, 0]))
-    # The raster swap of colour 3, undone through MPR1 by the end of the frame
     expect("colour 3", palette[6:8], struct.pack("<H", 0x0007))
     expect("SAT sprite 0 nonzero", any(sat[0:8]), True)
+    # The raster handler, on VDC line 128: VRAM word $7001, and colour 3 a byte at a time, then put
+    # back through MPR1. Only writes that change a value are logged.
+    vram_writes = gth_writes(directory, meta, "vram-writes.bin", "vramWrites")
+    expect("VRAM writes (line, index, value)", [(w[0], w[2], w[3]) for w in vram_writes],
+           [(128, 0x7001, c << 8 | c)])
+    values, colour = [], 0x0007
+    for value in (c, 0x100 | c, 0x107, 0x0007):
+        if value != colour:
+            values.append(value)
+        colour = value
+    writes = gth_writes(directory, meta, "palette-writes.bin", "paletteWrites")
+    expect("palette writes (line, index, value)", [(w[0], w[2], w[3]) for w in writes],
+           [(128, 3, value) for value in values])
 
     regs = rows(read(directory, "registers.bin"), PCE_REGISTERS)
     expect("rows", len(regs), 242)
@@ -384,15 +424,31 @@ def check_gth_pce(directory):
     expect("first displayed row", first, 14)
     if first is None:
         return
+    counts = gth_line_writes(directory, meta)
     for i, row in enumerate(regs):
         shown = first <= i < first + 224
         line = i - first if shown else 0
-        for name, value in (("CR", 0x10DF), ("RCR", 164), ("BXR", c + 12), ("BYR", 0), ("MWR", 0xD9),
-                            ("HSR", 0x0202), ("HDR", 0x031F), ("VPR", 0x1A02), ("VDW", 0xDF),
-                            ("VCR", 0x03), ("SCROLL_X", c + 12), ("SCROLL_Y", line),
+        for name, value in (("CR", 0x10DF), ("RCR", 164), ("MWR", 0xD9), ("HSR", 0x0202),
+                            ("HDR", 0x031F), ("VPR", 0x1A02), ("VDW", 0xDF), ("VCR", 0x03),
                             ("FLAGS", 0x0B if shown else 0x03), ("LINE", line),
                             ("MWR_LATCHED", 0xD9), ("VCE_CR", 0x84)):
             expect(f"row {i} {name}", row[name], value)
+        # The raster interrupt comes on line 99 and writes BXR = c + 12 and BYR = 0, so line 101
+        # on draws background row 1 on (pce_fast restarts the rows at each BYR byte, and the second
+        # lands after line 100 is drawn). Line 100 has the new BXR, and the new BYR only when the
+        # handler's write beat its render point, which varies with the frame. Rows outside the
+        # display have the first displayed line's registers.
+        scroll = [c + 12, 0, c + 12, line - 100] if line > 100 else [c, c, c, c + line]
+        if line == 100:
+            scroll = [c + 12, 0, c + 12, 1] if row["BYR"] == 0 else [c + 12, c, c + 12, c + 100]
+        if not shown:
+            scroll = [c, c, c, c]
+        expect(f"row {i} BXR, BYR, SCROLL_X, SCROLL_Y",
+               [row[k] for k in ("BXR", "BYR", "SCROLL_X", "SCROLL_Y")], scroll)
+        # The writes come after line 100 is drawn; a line outside the display has none
+        drawn = (len(writes), 1, 0, 0) if shown and line > 100 else (0, 0, 0, 0)
+        if i < len(counts):
+            expect(f"line-writes.bin row {i}", counts[i], drawn)
 
     width, height, image = png(read(directory, "screenshot.png"))
     expect("screenshot size", (width, height), (256, 242))
@@ -400,19 +456,14 @@ def check_gth_pce(directory):
         return
     expect("screenshot rows before the display are blank", edges(image[first - 1]), [])
     expect("screenshot rows after the display are blank", edges(image[first + 224]), [])
-    # The scroll each line was drawn with, from what the ROM writes: c, then the raster split's
-    # from line 100. The checkerboard moves every frame, so this pairs the screenshot with this
-    # frame's counter. pce_fast (vdc.c) applies the handler's BXR at line 100, but its BYR there
-    # only if the LSB write beats line 100's render point, which depends on the frame's interrupt
-    # latency; the MSB write latches BYR again, so line 101 is drawn from Y = 1 on every frame
-    # (Mesen 2.1.1 draws from Y = 1 at line 100: check_pce's SCROLL_Y). The cores differ, not the
-    # dumps, so the line 100/101 boundary is left out of the tile-row check.
-    scroll_x = [c + 12 if i - first >= 100 else c for i in range(242)]
-    scroll_y = [i - first - 100 if i - first >= 101 else i - first + c for i in range(242)]
+    # The checkerboard moves every frame, so this pairs the screenshot with this frame's rows. Its
+    # colour changes with each row of tiles, so where SCROLL_Y jumps (line 100 or 101), a row
+    # differs from the one above when it is an odd number of tile rows away.
     for y in (first, first + 50, first + 99, first + 100, first + 200):
-        expect(f"screenshot row {y} first edge", edges(image[y])[:1], [8 - scroll_x[y] % 8])
-    horizontal_edges(image, first, first + 99, scroll_x, lambda y: scroll_y[y] % 8 == 0)
-    horizontal_edges(image, first + 101, first + 223, scroll_x, lambda y: scroll_y[y] % 8 == 0)
+        expect(f"screenshot row {y} first edge", edges(image[y])[:1], [8 - regs[y]["SCROLL_X"] % 8])
+    tile_row = [row["SCROLL_Y"] >> 3 for row in regs]
+    horizontal_edges(image, first, first + 223, [row["SCROLL_X"] for row in regs],
+                     lambda y: (tile_row[y] - tile_row[y - 1]) % 2 == 1)
 
 
 CHECKS = {"snes": check_snes, "pce": check_pce, "gth-genesis": check_gth_genesis, "gth-pce": check_gth_pce}

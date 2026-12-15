@@ -3,9 +3,11 @@
 
     tools/dump/check-scene.py DUMP_DIR
 
-Dumps hold the memory as it was at the frame's end. If the game changed video memory, colours or
-registers while the picture was drawn, the dump can't reproduce the picture, and no renderer could
-match it as a scene. This redraws the frame from the dump and compares every pixel.
+This redraws the frame from the dump and compares every pixel. A perLine=yes dump (formatVersion 2)
+says what each line was drawn with: its registers, and the memory with the writes made before it.
+A perLine=no dump holds only the frame's end, so if the game changed video memory, colours or
+registers while the picture was drawn, it can't reproduce the picture, and no renderer could match
+it as a scene.
 
 It draws what plain frames use. Genesis: planes A and B, scrolled as a whole, per line or per
 cell, the window, and sprites with their per-line limits and masking. PC Engine: the background
@@ -59,6 +61,51 @@ def refuse_undrawn(features, registers):
             raise ValueError(f"its registers have {name}, which this check doesn't draw")
 
 
+# ---- Memory as each line was drawn ----
+
+# Each memory file's writes file (the harness's docs/dump.md, "Mid-frame changes")
+WRITES = {
+    "vram.bin": "vram-writes.bin",
+    "cram.bin": "palette-writes.bin",
+    "vsram.bin": "vsram-writes.bin",
+    "palette.bin": "palette-writes.bin",
+    "cgram.bin": "cgram-writes.bin",
+    "oam.bin": "oam-writes.bin",
+}
+
+
+class Lines:
+    """The memory each row of the picture was drawn with. A perLine=yes dump's memory files hold
+    the display's start, and the row's counts in line-writes.bin say how many of each memory's
+    writes to apply. Without line-writes.bin (perLine=no), every row has the files as they are."""
+
+    def __init__(self, files, rows, order):
+        self.files, self.order, self.versions = files, order, {}
+        counts = files.get("line-writes.bin")
+        if counts is None:
+            self.counts = [(0, 0, 0, 0)] * rows
+        elif len(counts) != rows * 8:
+            raise ValueError("line-writes.bin doesn't have a row per screenshot row")
+        else:
+            self.counts = [struct.unpack_from("<4H", counts, at) for at in range(0, len(counts), 8)]
+
+    def memory(self, name, field, row):
+        """The memory file `name` with the first n of its writes applied, n from field `field` of
+        the row's counts."""
+        n = self.counts[row][field]
+        if (name, n) not in self.versions:
+            log, data = self.files.get(WRITES[name], b""), bytearray(self.files[name])
+            if n * 8 > len(log):
+                raise ValueError(f"line-writes.bin counts more writes than {WRITES[name]} has")
+            for at in range(0, n * 8, 8):
+                _, _, index, value = struct.unpack_from("<4H", log, at)
+                if index * 2 >= len(data):
+                    raise ValueError(f"{WRITES[name]} writes past the end of {name}")
+                struct.pack_into(f"{self.order}H", data, index * 2, value)
+            self.versions[name, n] = bytes(data)
+        return self.versions[name, n]
+
+
 # ---- Genesis: rows of CRAM indices, and each index's colour ----
 
 
@@ -68,9 +115,9 @@ def genesis_colour(word):
     return rgb(r << 1 | r >> 3, g << 2 | g >> 2, b << 1 | b >> 3)
 
 
-# Register settings that change the picture and that genesis() doesn't draw. Registers are the
-# frame's end values, so one can be on although the picture was drawn without it: a renderer, which
-# has only the registers, couldn't match that picture either.
+# Register settings that change the picture and that genesis() doesn't draw, tested on each line's
+# registers. In a perLine=no dump they are the frame's end values, so one can be on although the
+# picture was drawn without it: a renderer, which has only the registers, couldn't match it either.
 GENESIS_UNDRAWN = (
     ("the display off", lambda reg: not reg[1] & 0x40 or reg[0] & 0x01),
     ("mode 4", lambda reg: not reg[1] & 0x04),
@@ -86,18 +133,42 @@ GENESIS_UNDRAWN = (
 
 
 def genesis(files, width, height):
-    vram, reg = files["vram.bin"], files["registers.bin"]
+    lines = Lines(files, height, ">")
+    if "line-registers.bin" in files:
+        rows = files["line-registers.bin"]
+        if len(rows) != height * 64:
+            raise ValueError("line-registers.bin doesn't have a row per screenshot row")
+        registers = [rows[at : at + 48 : 2] for at in range(0, len(rows), 64)]
+    else:
+        registers = [files["registers.bin"]] * height
+    drawers = {}
+    picture, overflowed = [], False
+    for y in range(height):
+        # The VDP reads a line's sprite list a line early, with the registers of then
+        key = (registers[y], registers[y - 1 if y else 0], *lines.counts[y][:4])
+        if key not in drawers:
+            drawers[key] = genesis_line(lines, y, *key[:2], width, height)
+        line, overflowed = drawers[key](y, overflowed)
+        picture.append(line)
+    return picture
+
+
+def genesis_line(lines, y, reg, sprite_reg, width, height):
+    """A function that draws line y, or any line drawn with the same registers and memory as it:
+    (y, whether the line before overflowed) -> (the line's RGB bytes, whether it overflowed)."""
     refuse_undrawn(GENESIS_UNDRAWN, reg)
-    table, vsram = words(vram, ">"), words(files["vsram.bin"], ">")
+    vram = lines.memory("vram.bin", 1, y)
+    table, vsram = words(vram, ">"), words(lines.memory("vsram.bin", 2, y), ">")
     h40 = bool(reg[12] & 0x81)
     if (width, height) != (320 if h40 else 256, 240 if reg[1] & 8 else 224):
         raise ValueError(f"the registers don't give a {width} x {height} picture")
-    colours = [genesis_colour(word) for word in words(files["cram.bin"], ">")]
+    colours = [genesis_colour(word) for word in words(lines.memory("cram.bin", 0, y), ">")]
     sizes = {0: 32, 1: 64, 3: 128}
     columns, rows = sizes[reg[16] & 3], sizes[reg[16] >> 4 & 3]
     window_x, window_y = (reg[17] & 31) * 16, (reg[18] & 31) * 8
     window_base = (reg[3] & (0x3C if h40 else 0x3E)) << 10
-    sprites = genesis_sprites(table, reg, h40)
+    sprite_table = words(lines.memory("vram.bin", 3, y), ">")
+    sprites = genesis_sprites(sprite_table, sprite_reg, bool(sprite_reg[12] & 0x81))
 
     def pixel(entry, x, y):
         """(priority, CRAM index) of a tile map entry's pixel; index 0 when transparent."""
@@ -115,8 +186,7 @@ def genesis(files, width, height):
         entry = table[(base // 2 + (y >> 3) * columns + (x >> 3)) % 0x8000]
         return pixel(entry, x & 7, y & 7)
 
-    picture, overflowed = [], False
-    for y in range(height):
+    def draw(y, overflowed):
         line, overflowed = sprite_line(sprites, pixel, y, width, 20 if h40 else 16, overflowed)
         out = bytearray()
         window_row = y >= window_y if reg[18] & 0x80 else y < window_y
@@ -134,8 +204,9 @@ def genesis(files, width, height):
                     if layer[1] and layer[0] == priority:
                         index = layer[1]
             out += colours[index]
-        picture.append(bytes(out))
-    return picture
+        return bytes(out), overflowed
+
+    return draw
 
 
 def genesis_sprites(table, reg, h40):
@@ -205,16 +276,23 @@ PCE_UNDRAWN = (
 
 
 def pc_engine(files, width, height):
-    vram, sat = words(files["vram.bin"], "<"), words(files["sat.bin"], "<")
-    colours = [pce_colour(word) for word in words(files["palette.bin"], "<")]
+    lines = Lines(files, height, "<")
+    sat = words(files["sat.bin"], "<")
     registers = words(files["registers.bin"], "<")
     if len(registers) != height * 16:
         raise ValueError("registers.bin doesn't have a row per screenshot row")
     sprites = [sat[i : i + 4] for i in range(0, 256, 4)]
+    memories = {}
     picture = []
-    for at in range(0, len(registers), 16):
+    for y, at in enumerate(range(0, len(registers), 16)):
         row = registers[at : at + 16]
         refuse_undrawn(PCE_UNDRAWN, row)
+        key = lines.counts[y][:2]
+        if key not in memories:
+            palette = lines.memory("palette.bin", 0, y)
+            colours = [pce_colour(word) for word in words(palette, "<")]
+            memories[key] = colours, words(lines.memory("vram.bin", 1, y), "<")
+        colours, vram = memories[key]
         scroll_x, scroll_y, flags, line, memory_width = row[10:15]
         if not flags & 8:  # outside the display: the border colour
             picture.append(colours[256] * width)
@@ -274,19 +352,31 @@ def pce_sprite_line(vram, sprites, y, width):
 
 # ---- The check ----
 
+# Each console's drawing function, and the files it reads
 SYSTEMS = {
     "Genesis": (genesis, ("vram.bin", "cram.bin", "vsram.bin", "registers.bin")),
     "PC Engine": (pc_engine, ("vram.bin", "palette.bin", "sat.bin", "registers.bin")),
+}
+# What a perLine=yes dump adds, by console
+PER_LINE = {
+    "Genesis": ("line-registers.bin", "line-writes.bin", "palette-writes.bin", "vram-writes.bin",
+                "vsram-writes.bin"),
+    "PC Engine": ("line-writes.bin", "palette-writes.bin", "vram-writes.bin"),
 }
 
 
 def differences(dump):
     """The (x, y) of every screenshot pixel that the dump's memory doesn't reproduce."""
-    info = (dump / "info.txt").read_text(encoding="utf-8").splitlines()
-    console = next((line[8:] for line in info if line.startswith("console=")), None)
+    info = dict(
+        line.partition("=")[::2]
+        for line in (dump / "info.txt").read_text(encoding="utf-8").splitlines()
+    )
+    console = info.get("console")
     if console not in SYSTEMS:
         raise ValueError(f"can't draw console {console!r}, only {', '.join(SYSTEMS)}")
     draw, names = SYSTEMS[console]
+    if info.get("perLine") == "yes":
+        names += PER_LINE[console]
     width, height, screenshot = read_png((dump / "screenshot.png").read_bytes())
     picture = draw({name: (dump / name).read_bytes() for name in names}, width, height)
     return [

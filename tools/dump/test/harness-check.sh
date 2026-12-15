@@ -66,7 +66,8 @@ done
   fail "the animated ROM's CRAM is the same at frames 30 and 31"
 
 # PC Engine: frame 10, as for Mesen (check.sh); gth dump sets pce_fast's framing itself. Frames
-# 10 to 18 cover both of pce_fast's line-100 timings of the raster handler's BYR write (check.py).
+# 10 to 18 cover both of pce_fast's line-100 timings of the raster handler's BYR write, and the
+# palette writes that change a colour or don't (check.py).
 dump "$work/pce-test.pce" mednafen_pce_fast 10 "$work/pce"
 python3 -I "$here/check.py" gth-pce "$work/pce"
 for n in 11 12 13 14 15 16 17 18; do
@@ -98,19 +99,23 @@ for edit in 's/^formatVersion=.*/formatVersion=0/' '/^formatVersion=/d'; do
   fi
 done
 
-# check-scene.py must redraw frames exactly (exit 0), report a frame whose memory isn't what was drawn
-# (1: another frame's screenshot, and a raster split) and refuse what it doesn't draw (2: the PC Engine
-# ROM's grayscale). pce-split and pce-plain differ only in the split, so 1 and 0 are down to it.
+# check-scene.py must redraw frames exactly (exit 0), the raster split included, since the dumps
+# say what each line was drawn with; report a frame whose memory isn't what was drawn (1: another
+# frame's screenshot) and refuse what it doesn't draw (2: the PC Engine ROM's grayscale).
 for rom in pce-split pce-plain; do
   dump "$work/$rom.pce" mednafen_pce_fast 10 "$work/$rom"
 done
+rm -rf "$work/split-mixed"
+cp -r "$work/pce-split" "$work/split-mixed"
+dump "$work/pce-split.pce" mednafen_pce_fast 13 "$work/split-13"
+cp "$work/split-13/screenshot.png" "$work/split-mixed/"
 redraws() {
   status=0
   python3 -I "$here/../check-scene.py" "$work/$1" || status=$?
   [ $status = "$2" ] || fail "check-scene.py exited with $status, not $2, on $1"
 }
-for frame in genesis animated-30 animated-31 pce-plain; do redraws $frame 0; done
-for frame in animated-mixed pce-split; do redraws $frame 1; done
+for frame in genesis animated-30 animated-31 pce-plain pce-split; do redraws $frame 0; done
+for frame in animated-mixed split-mixed; do redraws $frame 1; done
 redraws pce 2
 
 [ $keep = 1 ] || rm -rf "$work"

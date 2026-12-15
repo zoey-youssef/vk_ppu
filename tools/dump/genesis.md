@@ -8,8 +8,8 @@ screenshot. See
 [README.md](README.md) for which tool dumps which system. The tools on this page stay for the
 Sega CD until the harness dumps its word RAM and ASIC state, and for Genesis Plus GX states.
 
-[gth-dump]: https://github.com/zoey-youssef/game-transformer-harness/blob/b76a84043ec22ec8ca4ad40bee3135d7127b3618/docs/dump.md
-[gth-genesis]: https://github.com/zoey-youssef/game-transformer-harness/blob/b76a84043ec22ec8ca4ad40bee3135d7127b3618/docs/dump.md#genesis
+[gth-dump]: https://github.com/zoey-youssef/game-transformer-harness/blob/4594161ccd7c773e7d585401a7e9648130c1b240/docs/dump.md
+[gth-genesis]: https://github.com/zoey-youssef/game-transformer-harness/blob/4594161ccd7c773e7d585401a7e9648130c1b240/docs/dump.md#genesis
 
 `genesis-savestate.rkt` pulls the VDP's memory and registers out of a Genesis Plus GX savestate
 and writes them as the files a Genesis game program loads:

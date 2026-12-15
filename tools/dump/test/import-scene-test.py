@@ -38,20 +38,33 @@ class ImportScene(unittest.TestCase):
         self.root.mkdir()
         self.dump.mkdir()
 
-    def write(self, console="Genesis"):
-        """Writes a good dump, each file filled with a byte of its own."""
+    def write(self, console="Genesis", per_line=False):
+        """Writes a good dump, each file filled with a byte of its own; with `per_line`, a
+        perLine=yes dump of formatVersion 2, with 3 writes to each memory."""
+        for path in self.dump.iterdir():
+            path.unlink()
         if console == "Genesis":
             sizes = {"vram.bin": 65536, "cram.bin": 128, "vsram.bin": 80, "registers.bin": 24}
             width, height, extra = 320, 224, ""
+            if per_line:
+                sizes.update({"line-registers.bin": 224 * 64, "palette-writes.bin": 24,
+                              "vram-writes.bin": 24, "vsram-writes.bin": 24, "line-writes.bin": 224 * 8})
+                extra = "rows=224\nrowBytes=64\npaletteWrites=3\nvramWrites=3\nvsramWrites=3\n"
         else:
             sizes = {"vram.bin": 65536, "palette.bin": 1024, "sat.bin": 512, "registers.bin": 7744}
             width, height, extra = 256, 242, "firstLine=14\nrows=242\nrowBytes=32\n"
+            if per_line:
+                sizes.update({"palette-writes.bin": 24, "vram-writes.bin": 24, "line-writes.bin": 242 * 8})
+                extra += "paletteWrites=3\nvramWrites=3\n"
         self.files = {name: bytes([i + 1]) * size for i, (name, size) in enumerate(sizes.items())}
         for name, data in self.files.items():
             (self.dump / name).write_bytes(data)
         self.png = b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sII", 13, b"IHDR", width, height) + b"pixels"
         (self.dump / "screenshot.png").write_bytes(self.png)
         self.info = INFO.format(console=console, width=width, height=height, extra=extra)
+        if per_line:
+            self.info = self.info.replace("formatVersion=1", "formatVersion=2")
+            self.info = self.info.replace("perLine=no", "perLine=yes")
         (self.dump / "info.txt").write_text(self.info)
 
     def edit(self, old, new):
@@ -68,12 +81,11 @@ class ImportScene(unittest.TestCase):
         self.assertEqual(sorted(self.root.rglob("*")), before, "a refusal wrote something")
 
     def test_layout(self):
-        for console, system in (("Genesis", "genesis"), ("PC Engine", "pce")):
-            with self.subTest(console):
-                for path in self.dump.iterdir():
-                    path.unlink()
-                self.write(console)
-                scene = f"{system}game_boss"
+        for console, system, per_line in (("Genesis", "genesis", False), ("PC Engine", "pce", False),
+                                          ("Genesis", "genesis", True), ("PC Engine", "pce", True)):
+            with self.subTest(console=console, per_line=per_line):
+                self.write(console, per_line)
+                scene = f"{system}game_boss{'_lines' if per_line else ''}"
                 assets = self.imports(scene)
                 self.assertEqual(assets, self.root / system / scene / "assets")
                 info = self.info.replace("/Users/someone/inbox/", "")
@@ -86,7 +98,7 @@ class ImportScene(unittest.TestCase):
 
     def test_format_version(self):
         for new, reason in (
-            ("formatVersion=2\n", "formatVersion is 2, and ppu reads 1"),
+            ("formatVersion=3\n", "formatVersion is 3, and ppu reads 1, 2"),
             ("", "no formatVersion: dump the frame again"),
         ):
             with self.subTest(new):
@@ -136,6 +148,21 @@ class ImportScene(unittest.TestCase):
         (self.dump / "screenshot.png").write_bytes(b"GIF89a")
         self.refuses("isn't a PNG")
 
+    def test_per_line_files(self):
+        for console in ("Genesis", "PC Engine"):
+            with self.subTest(console):
+                self.write(console, per_line=True)
+                self.edit("vramWrites=3", "vramWrites=2")
+                self.refuses("vram-writes.bin is 24 bytes, not 16")
+                self.write(console, per_line=True)
+                (self.dump / "line-writes.bin").unlink()
+                self.refuses("missing: line-writes.bin")
+                self.write(console, per_line=True)
+                self.edit("perLine=yes", "perLine=no")
+                self.refuses("unknown: .*line-writes.bin")
+                self.edit("perLine=yes", "perLine=maybe")
+                self.refuses("perLine isn't yes or no")
+
     def test_scene_ids(self):
         self.write()
         for scene in ("game", "Game_boss", "game-boss", "1game_boss", "game_", "../game_boss", ""):
@@ -147,15 +174,11 @@ class ImportScene(unittest.TestCase):
         self.imports()
         self.refuses("exists already")
         # The reference's name is shared by every system
-        for path in self.dump.iterdir():
-            path.unlink()
         self.write("PC Engine")
         self.refuses("exists already")
         # The assets alone count too
         (self.root / "tests" / "reference" / "game_boss.png").unlink()
         self.write()
-        for name in ("palette.bin", "sat.bin"):
-            (self.dump / name).unlink()
         self.refuses("assets exists already")
 
     def test_command_line(self):
@@ -178,7 +201,7 @@ class ImportScene(unittest.TestCase):
 
     def test_git_takes_scenes(self):
         """.gitignore ignores *.bin, but not a scene's."""
-        for system, _ in tool.SYSTEMS.values():
+        for system, *_ in tool.SYSTEMS.values():
             path = f"{system}/game_boss/assets/vram.bin"
             result = subprocess.run(["git", "check-ignore", "-q", path], cwd=tool.ROOT)
             self.assertEqual(result.returncode, 1, f"git ignores {path}")

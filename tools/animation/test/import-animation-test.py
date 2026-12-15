@@ -1,6 +1,7 @@
 """Tests import-animation.py on made-up dumps: python3 tools/animation/test/import-animation-test.py"""
 
 import importlib.util
+import shutil
 import struct
 import subprocess
 import sys
@@ -35,7 +36,8 @@ recording=/Users/someone/inbox/game-1.gthrec
 frame={frame}
 width=256
 height={height}
-{more}"""
+{more}perLine=no
+"""
 
 
 def tile(colour):
@@ -229,7 +231,7 @@ class ImportGenesis(Case):
         path = self.dumps / str(FIRST + 1) / "info.txt"
         good = path.read_text()
         for old, new, reason in (
-            ("formatVersion=1", "formatVersion=2", "formatVersion isn't 1"),
+            ("formatVersion=1", "formatVersion=3", "formatVersion isn't 1 or 2"),
             ("width=256", "width=256\nwarning=something", "has warnings"),
             ("console=Genesis", "console=PC Engine", "not a Genesis dump"),
             ("frame=101", "frame=107", "not a Genesis dump of frame 101"),
@@ -244,9 +246,34 @@ class ImportGenesis(Case):
         (self.assets / "cram.bin").write_bytes(bytes(128))
         self.refuses("isn't the scene's dump")
 
+    def test_takes_per_line_dumps_that_change_nothing(self):
+        """A perLine=yes dump holds the display's start: the same as the frame's end only when the
+        writes files are empty and every line's registers are registers.bin."""
+        self.write([memory(), memory()])
+        dump = self.dumps / str(FIRST + 1)
+        info = (dump / "info.txt").read_text()
+        rows = b"".join(bytes(b for r in memory()["registers.bin"] for b in (r, 0)) + bytes(16)
+                        for _ in range(HEIGHT))
+        per_line = {"line-registers.bin": rows, "line-writes.bin": bytes(8 * HEIGHT),
+                    "palette-writes.bin": b"", "vram-writes.bin": b"", "vsram-writes.bin": b""}
+        for name, data in per_line.items():
+            (dump / name).write_bytes(data)
+        counts = "rows=224\nrowBytes=64\npaletteWrites={}\nvramWrites=0\nvsramWrites=0\nperLine=yes\n"
+        (dump / "info.txt").write_text(info.replace("perLine=no\n", counts.format(0)))
+        self.assertEqual(self.imports()[2:], (2, []))
+        shutil.rmtree(self.out)
+        changed = bytearray(rows)
+        changed[100 * 64 + 7 * 2] = 3
+        (dump / "line-registers.bin").write_bytes(changed)
+        self.refuses("the registers change while the picture is drawn")
+        (dump / "line-registers.bin").write_bytes(rows)
+        (dump / "palette-writes.bin").write_bytes(words(100, 0, 1, 0x00E))
+        (dump / "info.txt").write_text(info.replace("perLine=no\n", counts.format(1)))
+        self.refuses("wrote memory while the picture was drawn")
+
     def test_reads_the_version_that_scenes_do(self):
         self.write([memory(), memory()])
-        with unittest.mock.patch.object(tool.import_scene, "FORMAT_VERSION", "2"):
+        with unittest.mock.patch.object(tool.import_scene, "FORMAT_VERSIONS", ("2",)):
             self.refuses("formatVersion isn't 2")
 
     def test_command_line_refuses_a_bad_info(self):
