@@ -10,10 +10,10 @@ trap 'rm -rf "$tmp"' EXIT
 cd "$tmp" || exit 1
 failures=0
 
-# The comparer: exact, or anything under a tolerance
+# The comparer: exact, or anything under a tolerance or with a mask
 cat > compare << 'EOF'
 #!/bin/sh
-[ "${3:-0}" != 0 ] || cmp -s "$1" "$2"
+[ "${3:-0}" != 0 ] || [ -e "${4:-}" ] || cmp -s "$1" "$2"
 EOF
 chmod +x compare
 
@@ -71,6 +71,9 @@ check capture-fails 1 "crash: no frames compared; failed: capture" crash
 game reference "1 2" "1 2"
 echo other > tests/reference/reference.png
 check reference-differs 1 "reference: 2/2 frames ok; failed: frame 1 against the reference" reference
+touch tests/reference/reference.mask.png
+check reference-masked 0 "reference: 2/2 frames ok" reference
+rm tests/reference/reference.mask.png
 echo 4 > tests/reference/reference.tolerance
 check reference-within-tolerance 0 "reference: 2/2 frames ok" reference
 echo 256 > tests/reference/reference.tolerance
