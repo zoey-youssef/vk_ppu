@@ -508,6 +508,33 @@ class Snes(Frame):
         self.r["OAMADD"] = 5 << 1  # without rotation, sprite 0 again
         self.assertEqual(self.differences((40, 20, 8, 8, GREEN)), [])
 
+    def test_tile_limit_with_sprites_at_x_minus_256(self):
+        """A sprite at X -256 shows nothing, but takes all its tiles from the line's 34. The
+        rectangles are worked out from Snes9x's gfx.cpp, not from check-scene.py. SetupOBJ turns
+        HPos -256 into 0, so OBJVisibleTiles is 8 for a sprite 64 wide, and leaves the line
+        34 - 5 * 8 = -6 tiles here. DrawOBJS goes from the front sprite on, adding each one's 8
+        before drawing up to that many of its tiles from the left: 2 of the first sprite's, then
+        8 of each other one's."""
+        for tile in range(256):  # every sprite tile solid colour 2
+            self.vram[tile * 16 : tile * 16 + 8] = [0xFF00] * 8
+        self.r["OBSEL"] = 2 << 5  # large sprites are 64 x 64
+        shown, hidden = [(0, 0), (64, 0), (128, 0)], [(0, 1)] * 2  # X's low 8 bits, and bit 8
+        for sprites, rectangles in (
+            (shown + hidden, ((0, 20, 16, 64, GREEN), (64, 20, 128, 64, GREEN))),
+            # In front, they're the ones that lose tiles
+            (hidden + shown, ((0, 20, 192, 64, GREEN),)),
+            # 4 sprites shown have 32 tiles, and the 5th leaves 2 for the first
+            (shown + [(192, 0), (0, 1)], ((0, 20, 16, 64, GREEN), (64, 20, 192, 64, GREEN))),
+            # Without them, 24 tiles are within the limit
+            (shown, ((0, 20, 192, 64, GREEN),)),
+        ):
+            with self.subTest(sprites):
+                self.oam = bytearray([0, 240, 0, 0] * 128 + [0] * 32)
+                for i, (x, high) in enumerate(sprites):
+                    self.oam[i * 4 : i * 4 + 4] = [x, 20, 0, 0x30]
+                    self.oam[512 + i // 4] |= (high | 2) << i % 4 * 2
+                self.assertEqual(self.differences(*rectangles), [])
+
     def test_sprite_palettes_without_colour_math(self):
         """Colour math applies only to sprite palettes 4 to 7."""
         self.cgram[128 + 4 * 16 + 2] = 31 << 5

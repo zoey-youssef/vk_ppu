@@ -503,7 +503,9 @@ def snes_sprites(vram, oam, r, row, cache):
             dy = height - 1 - dy if width == height else dy // width * width + width - 1 - dy % width
         base = ((r["OBSEL"] & 7) << 13) + ((((r["OBSEL"] >> 3) & 3) + 1) << 12 if attributes & 1 else 0)
         for s in range(width // 8):
-            if -8 < x + 8 * s < 256:
+            # Tiles outside the picture aren't fetched, but Snes9x takes all of a sprite's at X -256
+            # from the line's 34, though none shows (SetupOBJ counts them as if it were at X 0)
+            if x == -256 or -8 < x + 8 * s < 256:
                 column = width // 8 - 1 - s if attributes & 0x40 else s
                 number = ((tile & 0xF0) + ((dy >> 3) << 4)) & 0xF0 | (tile + column) & 15
                 tiles.append((x + 8 * s, base + number * 16 + (dy & 7), attributes))

@@ -97,10 +97,10 @@ emulator's picture of it.
    Every 37th frame of a Donkey Kong Country recording (126 frames) redraws exactly, but for 10
    high-resolution ones, which it refuses. Made-up frames test the backgrounds, 16 x 16 tiles,
    Mode 7, sprites and priority rotation, windows, and Snes9x's colour math (dimming, clipping,
-   halving, sprite palettes 0-3). Mosaic, the 32-sprite and 34-tile limits, adding the sub screen
-   and clipping to black have no test of their own: only the recording's frames cover them. In CI,
-   `dkc_jungle`'s redraw (`make test-tools`) is the only check of the sprite limits, and nothing
-   checks mosaic, adding the sub screen or clipping to black, which that scene doesn't use.
+   halving, sprite palettes 0-3), and the 34-tile limit with sprites at X -256, worked out from
+   Snes9x's source. Mosaic, the 32-sprite limit, adding the sub screen and clipping to black have
+   no test of their own: only the recording's frames cover them. Nothing in CI compares them with
+   Snes9x: `dkc_jungle` uses none of them (its lines have at most 11 sprites and 13 tiles).
 4. Import it under a scene id, `<game>_<scene>` in lower-case letters, digits and underscores:
 
    ```sh
