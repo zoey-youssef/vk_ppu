@@ -4,8 +4,8 @@
 #
 #   GTH=/path/to/gth GTH_DATA=/path/to/data tools/dump/test/harness-check.sh [work-dir]
 #
-# GTH_DATA is a harness data directory with genesis_plus_gx and mednafen_pce_fast fetched (`gth
-# cores fetch DATA`, or gth-fetch-cores.py for those two only). Needs Racket, ca65/ld65 (cc65)
+# GTH_DATA is a harness data directory with genesis_plus_gx, mednafen_pce_fast and snes9x fetched
+# (`gth cores fetch DATA`, or gth-fetch-cores.py for those three only). Needs Racket, ca65/ld65 (cc65)
 # and python3. The ROMs and dumps go to work-dir (default: a new temporary directory, removed on
 # success).
 set -eu
@@ -51,6 +51,8 @@ pce_rom() {
 pce_rom pce-test
 pce_rom pce-split -D COLOUR
 pce_rom pce-plain -D COLOUR -D NO_SPLIT
+ca65 -o "$work/snes-test.o" "$here/snes-test.s"
+ld65 -C "$here/snes-test.cfg" -o "$work/snes-test.sfc" "$work/snes-test.o"
 
 # The Genesis ROM writes its patterns over its first frames (all written by frame 15), then loops.
 dump "$work/genesis-test.md" genesis_plus_gx 30 "$work/genesis"
@@ -75,13 +77,29 @@ for n in 11 12 13 14 15 16 17 18; do
   python3 -I "$here/check.py" gth-pce "$work/pce-$n"
 done
 
-# The checks must catch a screenshot from another frame: the PC Engine checkerboard moves by a
-# pixel a frame, and the animated ROM's colour changes.
+# Super Nintendo: frames 10 and 11, as the harness's tests/test_snes_core.py does, and 60. Frame 1 is
+# in forced blank throughout, so the core logs no line and the dump is perLine=no.
+for n in 10 11 60; do
+  dump "$work/snes-test.sfc" snes9x $n "$work/snes-$n"
+  python3 -I "$here/check.py" gth-snes "$work/snes-$n"
+done
+dump "$work/snes-test.sfc" snes9x 1 "$work/snes-1"
+grep -qx 'perLine=no' "$work/snes-1/info.txt" ||
+  fail "the SNES ROM's frame 1, in forced blank throughout, isn't perLine=no"
+
+# The checks must catch a screenshot from another frame: the PC Engine and SNES checkerboards move
+# every frame, and the animated ROM's colour changes.
 rm -rf "$work/pce-mixed" "$work/animated-mixed"
 cp -r "$work/pce" "$work/pce-mixed"
 cp "$work/pce-13/screenshot.png" "$work/pce-mixed/"
 if python3 -I "$here/check.py" gth-pce "$work/pce-mixed" >/dev/null 2>&1; then
   fail "check.py gth-pce passed a frame-13 screenshot with frame-10 memory"
+fi
+rm -rf "$work/snes-mixed"
+cp -r "$work/snes-10" "$work/snes-mixed"
+cp "$work/snes-11/screenshot.png" "$work/snes-mixed/"
+if python3 -I "$here/check.py" gth-snes "$work/snes-mixed" >/dev/null 2>&1; then
+  fail "check.py gth-snes passed a frame-11 screenshot with frame-10 memory"
 fi
 cp -r "$work/animated-31" "$work/animated-mixed"
 cp "$work/animated-30/screenshot.png" "$work/animated-mixed/"

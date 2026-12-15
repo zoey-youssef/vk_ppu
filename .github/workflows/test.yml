@@ -212,7 +212,7 @@ jobs:
           path: .harness
           persist-credentials: false
 
-      # The harness's build dependencies (its CI's), and cc65 for the PC Engine test ROM
+      # The harness's build dependencies (its CI's), and cc65 for the PC Engine and SNES test ROMs
       - name: Install packages
         if: steps.present.outputs.present == 'true'
         timeout-minutes: 5
@@ -267,7 +267,7 @@ jobs:
           # and a core built on a newer Ubuntu than this runner's (fbneo needs glibc 2.43, which
           # ubuntu-26.04 has and 24.04 doesn't) fails it
           .venv/bin/python -I "$GITHUB_WORKSPACE/tools/dump/test/gth-fetch-cores.py" "$RUNNER_TEMP/gth-data" \
-            genesis_plus_gx mednafen_pce_fast
+            genesis_plus_gx mednafen_pce_fast snes9x
           echo "gth=$PWD/.venv/bin/gth" >> "$GITHUB_OUTPUT"
 
       # The work directory keeps the test ROMs, the dumps and gth's logs, for a failure's review

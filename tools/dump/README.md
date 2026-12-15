@@ -49,6 +49,7 @@ each frame ended.
 [gth-genesis]: https://github.com/zoey-youssef/game-transformer-harness/blob/4594161ccd7c773e7d585401a7e9648130c1b240/docs/dump.md#genesis
 [gth-pce]: https://github.com/zoey-youssef/game-transformer-harness/blob/4594161ccd7c773e7d585401a7e9648130c1b240/docs/dump.md#pc-engine
 [gth-lines]: https://github.com/zoey-youssef/game-transformer-harness/blob/4594161ccd7c773e7d585401a7e9648130c1b240/docs/dump.md#mid-frame-changes
+[gth-snes]: https://github.com/zoey-youssef/game-transformer-harness/blob/4594161ccd7c773e7d585401a7e9648130c1b240/docs/dump.md#super-nintendo
 
 ### Importing a scene
 
@@ -104,9 +105,10 @@ to import it again). `make test-tools` runs their tests
 GTH=/path/to/gth GTH_DATA=/path/to/data tools/dump/test/harness-check.sh [work-dir]
 ```
 
-It builds the Genesis test ROM (`test/genesis-test-rom.rkt`, plain and `--animated`) and the PC
-Engine one (`test/pce-test.s`, as in "Checking the script" below), dumps them with `gth dump
---rom` and checks the dumps with `test/check.py gth-genesis` and `gth-pce`:
+It builds the Genesis test ROM (`test/genesis-test-rom.rkt`, plain and `--animated`), the PC
+Engine one and the SNES one (`test/pce-test.s` and `test/snes-test.s`, as in "Checking the
+script" below), dumps them with `gth dump --rom` and checks the dumps with `test/check.py
+gth-genesis`, `gth-pce` and `gth-snes`:
 
 - `info.txt`: the format version, the console, the core, a pinned build (`pin`), `perLine=yes`, no
   warnings, the write counts, and for the PC Engine the framing options, `firstLine=14`, 242 rows of
@@ -123,7 +125,14 @@ Engine one (`test/pce-test.s`, as in "Checking the script" below), dumps them wi
   only when its write beats the line's render point, which varies with the frame (Mesen always
   does), and draws line 101 from `Y = 1` (Mesen: 2); the rows say which. The script checks frames
   10 to 18 for this.
-- That a screenshot from another frame fails both checks, and a missing or other format version
+- SNES, frames 10, 11 and 60 through Snes9x: everything `check.py snes` checks of Mesen's dump
+  ("Checking the script"), with one difference, and the per-line files: no VRAM or OAM writes
+  while the picture is drawn, and each row drawn with the HDMA colour writes up to its line. The
+  difference is row 111: Snes9x draws a line all at once, at dot 128, and the V-IRQ handler writes
+  `TM` and `COLDATA` before that on line 112, so they show from row 111 on, where Mesen's dump has
+  them from row 112 (the harness's ["Super Nintendo"][gth-snes]; its `tests/test_snes_core.py`
+  pins the same two values). Frame 1, in forced blank throughout, must be `perLine=no`.
+- That a screenshot from another frame fails the checks, and a missing or other format version
   fails.
 - `check-scene.py` (above): it redraws the Genesis frames and the PC Engine ROM's raster split
   exactly, reports a screenshot from another frame, and refuses the PC Engine ROM's grayscale.
@@ -134,8 +143,8 @@ commit CI pins (`HARNESS_SHA` in `.github/workflows/test.yml`), with rustup, uv 
 
 ```sh
 uv sync --locked && uv run --locked maturin develop --uv --locked
-.venv/bin/gth cores fetch data   # or, for the two cores the check runs only:
-# .venv/bin/python -I /path/to/ppu/tools/dump/test/gth-fetch-cores.py data genesis_plus_gx mednafen_pce_fast
+.venv/bin/gth cores fetch data   # or, for the three cores the check runs only:
+# .venv/bin/python -I /path/to/ppu/tools/dump/test/gth-fetch-cores.py data genesis_plus_gx mednafen_pce_fast snes9x
 GTH=$PWD/.venv/bin/gth GTH_DATA=$PWD/data /path/to/ppu/tools/dump/test/harness-check.sh
 ```
 

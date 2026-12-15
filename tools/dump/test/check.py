@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Checks dumps of the test ROMs: made by mesen-dump.lua (snes, pce; run by check.sh), or by the
-game harness's `gth dump --rom` (gth-genesis, gth-pce; run by harness-check.sh).
+game harness's `gth dump --rom` (gth-genesis, gth-pce, gth-snes; run by harness-check.sh).
 
     check.py snes <dump-dir>
     check.py pce <dump-dir>
     check.py gth-genesis <dump-dir>
     check.py gth-pce <dump-dir>
+    check.py gth-snes <dump-dir>
 
 The expected values follow from what snes-test.s, pce-test.s and genesis-test-rom.rkt write; see
 their header comments. A `gth dump` of formatVersion 2 says what each line was drawn with: the
@@ -125,7 +126,9 @@ SNES_FIXED = {
 }
 
 
-def check_snes(directory):
+def check_snes(directory, last_line_before_irq=112):
+    """mesen-dump.lua's dump of snes-test.s. The V-IRQ handler's TM and COLDATA writes show from the
+    line after `last_line_before_irq` (check_gth_snes: another core's timing)."""
     meta = info(directory)
     expect("console", meta.get("console"), ["SNES"])
     expect("warnings", meta.get("warning"), None)
@@ -176,10 +179,11 @@ def check_snes(directory):
         expect(f"row {i} M7HOFS", row["M7HOFS"], row["BG1HOFS"])
         expect(f"row {i} BG1VOFS", row["BG1VOFS"], 0x300 | c)
         expect(f"row {i} M7VOFS", row["M7VOFS"], 0x1F00 | c)
-        # The V-IRQ at line 112 runs during that line, after its first pixel: the dump rounds the
-        # write to the next line.
-        expect(f"row {i} TM", row["TM"], 0x11 if line <= 112 else 0x01)
-        expect(f"row {i} COLDATA", row["COLDATA"], 0x0000 if line <= 112 else 0x001F)  # red 31, as BGR555
+        # The V-IRQ at line 112 runs during that line, after its first pixel: Mesen's dump rounds
+        # the write to the next line.
+        before = line <= last_line_before_irq
+        expect(f"row {i} TM", row["TM"], 0x11 if before else 0x01)
+        expect(f"row {i} COLDATA", row["COLDATA"], 0x0000 if before else 0x001F)  # red 31, as BGR555
 
     width, height, image = png(read(directory, "screenshot.png"))
     expect("screenshot size", (width, height), (256, 224))
@@ -466,7 +470,32 @@ def check_gth_pce(directory):
                      lambda y: (tile_row[y] - tile_row[y - 1]) % 2 == 1)
 
 
-CHECKS = {"snes": check_snes, "pce": check_pce, "gth-genesis": check_gth_genesis, "gth-pce": check_gth_pce}
+def check_gth_snes(directory):
+    """snes-test.s through Snes9x: what check_snes checks of Mesen's dump, and the per-line files.
+    Snes9x draws a line all at once at dot 128, and the V-IRQ handler's TM and COLDATA writes come
+    before that on line 112, so they show from line 112 (row 111) on, a line before Mesen's dump
+    has them (the harness's docs/dump.md, "Super Nintendo"; its tests/test_snes_core.py pins the
+    same two values)."""
+    meta = gth_info(directory, "SNES", "snes9x")
+    expect("core options", meta.get("coreOptions"), ["snes9x_overscan=auto"])
+    expect("rows, rowBytes", [meta.get(k) for k in ("rows", "rowBytes")], [["224"], ["90"]])
+    # The NMI handler's VRAM and OAM writes come in forced blank, before the display starts
+    for name, key in (("vram-writes.bin", "vramWrites"), ("oam-writes.bin", "oamWrites")):
+        expect(name, gth_writes(directory, meta, name, key), [])
+    # HDMA writes colour 0 before each of lines 10 to 224 (check_snes): row r (line r + 1) is drawn
+    # with the writes for lines 10 to r + 1
+    for r, counts in enumerate(gth_line_writes(directory, meta)):
+        expect(f"line-writes.bin row {r}", counts, (min(max(r - 8, 0), 215), 0, 0, 0))
+    check_snes(directory, last_line_before_irq=111)
+
+
+CHECKS = {
+    "snes": check_snes,
+    "pce": check_pce,
+    "gth-genesis": check_gth_genesis,
+    "gth-pce": check_gth_pce,
+    "gth-snes": check_gth_snes,
+}
 
 
 def main():
