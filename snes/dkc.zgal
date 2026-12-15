@@ -1,11 +1,24 @@
-;; The app that Donkey Kong Country's scenes' programs run: the dump in the scene's assets, which
-;; doesn't change from frame to frame yet. The game's levels write colours while the picture is drawn
-;; (an HDMA gradient), so a scene's cgram-writes.bin isn't empty.
+;; The app that Donkey Kong Country's scenes' programs run: the dump in the scene's assets, animated
+;; over the game frames of its assets/animation, then again from the first. The game's levels write
+;; colours while the picture is drawn (an HDMA gradient), so a scene's cgram-writes.bin isn't empty:
+;; that's what paletteWrites says, but it has no effect here, as an animated scene takes its colours
+;; from assets/animation.
 
 (import "snes.zgal")
 
+;; The game's clock: a game frame every 60th of a second. Game frame 1 is the scene's own.
 (app Dkc
+  (state
+   (gameFrame uint 0)
+   (clock float 0.0))
+  (on (frame elapsed)
+    (let* ([clock (+ state.clock elapsed)])
+      (with state
+            #:gameFrame (if (gameFrameDue clock) (+ state.gameFrame 1) state.gameFrame)
+            #:clock (clockAfterFrame clock))))
   (run SnesGraph
     (headless headless)
     (capture capture)
-    (paletteWrites #t)))
+    (paletteWrites #t)
+    (animated #t)
+    (gameFrame state.gameFrame)))

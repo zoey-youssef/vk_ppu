@@ -1,0 +1,3 @@
+recording=dkc-jungle.gthrec
+frames=4150-4269
+differentPixels=

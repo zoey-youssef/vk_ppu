@@ -1,5 +1,5 @@
-;; Donkey Kong Country: the first jungle level, scrolling right (assets/info.txt names the recording
-;; and the frame).
+;; Donkey Kong Country: the first jungle level, scrolling right, from the harness's dumps of 120
+;; frames in a row (assets/animation/info.txt names the recording and the frames).
 ;;
 ;;     dkc_jungle                                             in a window
 ;;     dkc_jungle --capture-frames 1,2,60 --capture DIR       those frames headless, as DIR/<frame>.png
@@ -9,4 +9,5 @@
 (main Dkc
   (about "Donkey Kong Country's jungle on a Super Nintendo PPU written as a compute shader")
   (window "dkc_jungle" 256 224)
+  (timestep #:max 1/30 #:fixed 1/60)
   (capture captured))

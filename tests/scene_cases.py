@@ -30,8 +30,9 @@ def run(title, program_name, cases, options, compare, kind):
         total += 1
         directory = out / name.replace(" ", "_").replace(",", "")
         for file, data in case.files.items():
-            (root / "assets").mkdir(parents=True, exist_ok=True)
-            (root / "assets" / file).write_bytes(data)
+            path = root / "assets" / file
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
         expected, received = directory / "expected.png", directory / "received.png"
         write_png(expected, case.width, case.height, rows)
         received.unlink(missing_ok=True)

@@ -7,7 +7,9 @@
 ;; Three passes: LinePalettes works out the colours each line was drawn with, replaying the game's
 ;; writes to CGRAM while the picture was drawn (an HDMA gradient, say), SelectLineSprites picks each
 ;; line's sprites from the sprite table, and Ppu draws the picture. Each of Ppu's invocations draws
-;; one pixel on its own, without shared memory, from the registers its line was drawn with.
+;; one pixel on its own, without shared memory, from the registers its line was drawn with. Before
+;; them, an animated scene's AnimateMemory and AnimateRegisters put the game frame's memory and
+;; registers in place, and AnimatedPalettes works out its lines' colours instead of LinePalettes.
 
 ;; What every system's PPU shares: Show
 (import "../common/ppu.zgal")
@@ -467,20 +469,145 @@
            (store! picture (ivec2 globalInvocationId.xy)
                    (vec4 (/ (vec3 (bitor (shl result (uvec3 3)) (shr result (uvec3 2)))) 255.0) 1.0)))))))
 
+;; An animation (assets/animation, from tools/animation/import-animation.py): what changes over a run
+;; of the game's frames. In the memories, blocks of 32 bytes are numbered through VRAM, then CGRAM,
+;; then OAM: 2081 in all.
+(define cgramBlocks 2048)   ; CGRAM's first block: VRAM has 2048
+(define oamBlocks 2064)     ; OAM's: CGRAM has 16, and OAM's low table 16
+(define oamHighBlock 2080)  ; OAM's high table
+
+;; How many frames it has, and which blocks change
+(struct AnimationBlocks
+  (frameCount uint)
+  (blockCount uint)
+  (blocks (array uint16 2082))) ; The first blockCount, in order (the last of the 2082 fills a word)
+;; A block: a 4-bit tile, 16 tile map entries, 16 colours, 8 sprites of OAM's low table, or its high one
+(struct MemoryBlock
+  (words (array uint16 16)))
+
+;; Where the registers and colours change down the picture: from this line on (until a later change of
+;; the same one) the register field, or the colour, has the value
+(struct LineChange
+  (line uint16)
+  (index uint16)  ; In LineRegisters.fields, or the colour's number
+  (value uint16))
+;; A frame's two lists in the animation's LineChanges, each by line, from its first to before its end.
+;; The registers' has every field that changes over the animation, from line 0. The colours' has those
+;; written while the picture was drawn, over the frame's CGRAM.
+(struct AnimationFrame
+  (registersFirst uint)
+  (registersEnd uint)
+  (colorsFirst uint)
+  (colorsEnd uint))
+
+;; The animation's frame, from 0, for a game frame. Those count from 1, the scene's own frame, and
+;; after the last it starts again.
+(define (animationFrame [gameFrame : uint] [frameCount : uint]) : uint
+  (remainder (- (max gameFrame 1) 1) frameCount))
+
+;; Writes every block that the animation changes as it is in the game frame, so a frame doesn't depend
+;; on which one was drawn before it. One invocation a block.
+(compute-material AnimateMemory
+  (workgroup 64)
+  (bindings
+   (vram (buffer Vram))
+   (cgram (buffer Cgram))
+   (oam (buffer Oam))
+   (changing (buffer AnimationBlocks))
+   (contents (buffer-array MemoryBlock)) ; All that the changing blocks hold over the animation
+   (picks (buffer-array uint16)))        ; Which of contents each one holds, a row of blocks a frame
+  (push (gameFrame uint))
+  (compute
+   (let* ([i globalInvocationId.x])
+     ;; The dispatch has room for more blocks than most animations change
+     (unless (< i changing.blockCount) (return!))
+     (let* ([frame (animationFrame gameFrame changing.frameCount)]
+            [block (uint (at changing.blocks i))]
+            [pick (at picks (+ (* frame changing.blockCount) i))])
+       (for ([n (range (uint 0) 16)])
+         (let* ([word (uint (at (.words (at contents pick)) n))])
+           (cond
+             [(< block cgramBlocks) (write! (at vram.words (+ (* block 16) n)) (uint16 word))]
+             [(< block oamBlocks) (write! (at cgram.colors (+ (* (- block cgramBlocks) 16) n)) (uint16 word))]
+             [(< block oamHighBlock)
+              (let* ([byte (+ (* (- block oamBlocks) 32) (* n 2))])
+                (write! (at oam.low byte) (uint8 (bitand word 255)))
+                (write! (at oam.low (+ byte 1)) (uint8 (shr word 8))))]
+             [else
+              (let* ([byte (* n 2)])
+                (write! (at oam.high byte) (uint8 (bitand word 255)))
+                (write! (at oam.high (+ byte 1)) (uint8 (shr word 8))))])))))))
+
+;; Writes the register fields that the animation changes as the game frame's lines were drawn with
+;; them, one invocation a line
+(compute-material AnimateRegisters
+  (workgroup 8)
+  (bindings
+   (registers (buffer Registers))
+   (changing (buffer AnimationBlocks))
+   (frames (buffer-array AnimationFrame))
+   (changes (buffer-array LineChange)))
+  (push (gameFrame uint))
+  (compute
+   (let* ([y globalInvocationId.x])
+     (unless (< y lineCount) (return!))
+     (let* ([frame (animationFrame gameFrame changing.frameCount)])
+       ;; They are in the order of their lines, so a field is left with its last change's value
+       (for ([k (range (.registersFirst (at frames frame)) (.registersEnd (at frames frame)))])
+         (when (<= (uint (.line (at changes k))) y)
+           (write! (at (.fields (at registers.lines y)) (uint (.index (at changes k))))
+                   (uint16 (.value (at changes k))))))))))
+
+;; LinePalettes for a frame of an animation, whose CGRAM AnimateMemory has written
+(compute-material AnimatedPalettes
+  (workgroup 64)
+  (bindings
+   (cgram (buffer Cgram))
+   (changing (buffer AnimationBlocks))
+   (frames (buffer-array AnimationFrame))
+   (changes (buffer-array LineChange))
+   (palettes (buffer-array LinePalette)))
+  (push (gameFrame uint))
+  (compute
+   (let* ([color globalInvocationId.x])
+     (unless (< color 256) (return!))
+     (let* ([frame (animationFrame gameFrame changing.frameCount)]
+            ;; The lines before `from` are written, and those after them have `value` unless a later
+            ;; change is the colour's
+            [(from value)
+             (fold ([from (uint 0)] [value (uint (at cgram.colors color))])
+                   ([k (range (.colorsFirst (at frames frame)) (.colorsEnd (at frames frame)))])
+               (if (= (uint (.index (at changes k))) color)
+                   (let* ([line (uint (.line (at changes k)))])
+                     (for ([y (range from line)])
+                       (write! (at (.colors (at palettes y)) color) (uint16 value)))
+                     (values line (uint (.value (at changes k)))))
+                   (values from value)))])
+       (for ([y (range from lineCount)])
+         (write! (at (.colors (at palettes y)) color) (uint16 value)))))))
 
 ;; Draws a scene from the files of its assets: a picture of 256 x 224. paletteWrites: whether the game
 ;; wrote colours while the picture was drawn (assets/cgram-writes.bin isn't empty), which then are
-;; replayed line by line; ZGAL can't load an empty file.
+;; replayed line by line; ZGAL can't load an empty file. An animated scene also has the files of
+;; assets/animation, and changes the memory and registers in place each frame. Its colours come from
+;; those files alone, whatever paletteWrites is.
 (graph SnesGraph
   (parameter headless bool)
   (parameter capture bool)
   (parameter paletteWrites bool)
+  (parameter animated bool)
+  (input gameFrame (per-frame uint))
   (buffer-file vram Vram "vram.bin")
   (buffer-file cgram Cgram "cgram.bin")
   (buffer-file oam Oam "oam.bin")
   (buffer-file registers Registers "registers.bin")
-  (buffer-file writes MemoryWrite "cgram-writes.bin" #:when paletteWrites)
-  (buffer-file counts WritesPerLine "line-writes.bin" #:when paletteWrites)
+  (buffer-file writes MemoryWrite "cgram-writes.bin" #:when (and paletteWrites (not animated)))
+  (buffer-file counts WritesPerLine "line-writes.bin" #:when (and paletteWrites (not animated)))
+  (buffer-file changing AnimationBlocks "animation/blocks.bin" #:when animated)
+  (buffer-file contents MemoryBlock "animation/contents.bin" #:when animated)
+  (buffer-file picks uint16 "animation/picks.bin" #:when animated)
+  (buffer-file frames AnimationFrame "animation/frames.bin" #:when animated)
+  (buffer-file changes LineChange "animation/changes.bin" #:when animated)
   (buffer palettes LinePalette 224 #:frames per-frame)
   (buffer lines LineSprites 224 #:frames per-frame)
   (image picture rgba8 (fixed 256 224) #:frames per-frame)
@@ -488,14 +615,26 @@
   ;; Shown in a window; headless, the capture reads the picture
   (target screen (surface #:depth none) #:when (not headless))
 
-  (material replaying LinePalettes cgram writes counts palettes #:invocations (256) #:when paletteWrites)
-  (material copying SamePalettes cgram palettes #:invocations (256) #:when (not paletteWrites))
+  ;; As many invocations as there are blocks, as the graph can't count a file's elements:
+  ;; AnimateMemory skips the rest
+  (material animatingMemory AnimateMemory vram cgram oam changing contents picks
+            #:push ((gameFrame gameFrame)) #:invocations (2081) #:when animated)
+  (material animatingRegisters AnimateRegisters registers changing frames changes
+            #:push ((gameFrame gameFrame)) #:invocations (224) #:when animated)
+  (material animatingPalettes AnimatedPalettes cgram changing frames changes palettes
+            #:push ((gameFrame gameFrame)) #:invocations (256) #:when animated)
+  (material replaying LinePalettes cgram writes counts palettes #:invocations (256)
+            #:when (and paletteWrites (not animated)))
+  (material copying SamePalettes cgram palettes #:invocations (256) #:when (not (or paletteWrites animated)))
   (material selecting SelectLineSprites oam registers lines #:invocations (224))
   (material ppu Ppu vram palettes registers lines picture #:invocations (256 224))
   (material showing Show picture (pictureSampler nearest) #:when (not headless))
 
-  (dispatch replay replaying #:when paletteWrites)
-  (dispatch copy copying #:when (not paletteWrites))
+  (dispatch animateMemory animatingMemory #:when animated)
+  (dispatch animateRegisters animatingRegisters #:when animated)
+  (dispatch animatePalettes animatingPalettes #:when animated)
+  (dispatch replay replaying #:when (and paletteWrites (not animated)))
+  (dispatch copy copying #:when (not (or paletteWrites animated)))
   (dispatch selectSprites selecting)
   (dispatch render ppu)
   (draw show screen showing 3 #:when (not headless))

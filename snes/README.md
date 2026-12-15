@@ -12,7 +12,8 @@ A frame is three passes:
    with the game's writes to it while the picture was drawn (`cgram-writes.bin`) replayed line by
    line, as many as `line-writes.bin` says the line had. A scene whose colours didn't change has
    `SamePalettes` instead, which gives every line CGRAM's, as ZGAL can't load an empty
-   `cgram-writes.bin`: the scene's app says which (`paletteWrites`).
+   `cgram-writes.bin`: the scene's app says which (`paletteWrites`). An animated scene has
+   `AnimatedPalettes`, which takes the game frame's colours from the [animation](#animation).
 2. `SelectLineSprites`, one invocation a line, picks the line's sprite tiles, 8 pixels each. It goes
    through OAM from the front sprite until the line has 32 sprites, then back from the last of them
    until it has 34 tiles, as the PPU does: past that limit it's the front sprites that lose tiles.
@@ -21,15 +22,19 @@ A frame is three passes:
    the main screen and on the sub screen, by the mode's order of layers and priorities, and mixes
    them with colour math.
 
-Each line is drawn from its own row of `registers.bin`. The reference is Snes9x, whose pictures the
-scenes must match, and the PPU follows it where the two differ ([Snes9x's colour math](#snes9xs-colour-math)).
+Before them, an animated scene's `AnimateMemory` and `AnimateRegisters` put the game frame's memory
+and registers in place. Each line is drawn from its own row of `registers.bin`. The reference is
+Snes9x, whose pictures the scenes must match, and the PPU follows it where the two differ
+([Snes9x's colour math](#snes9xs-colour-math)).
 
 ## Scenes
 
 Listed in `snes/games.mk`. A scene is a frame of a game, whose dump is in `snes/<scene>/assets`, with
-the emulator's picture in `tests/reference/<scene>.png`. Its program, `snes/<scene>/<scene>.zgal`,
-runs its game's app (`snes/dkc.zgal`): `SnesGraph`, with the scene's palette writes or not. Scenes
-are imported from the harness's dumps ([Importing a scene](../tools/dump/README.md#importing-a-scene)).
+the emulator's picture in `tests/reference/<scene>.png`, and the 119 frames after it, in
+`assets/animation`. Its program, `snes/<scene>/<scene>.zgal`, runs its game's app (`snes/dkc.zgal`):
+`SnesGraph`, with the scene's palette writes or not, and the game's clock. After the last frame it
+starts again from the first, with a visible jump. Scenes are imported from the harness's dumps
+([Importing a scene](../tools/dump/README.md#importing-a-scene)).
 
 - `dkc_jungle`: Donkey Kong Country's first jungle level, scrolling to the right, with Donkey Kong
   and a Kremling. Background mode 1, with BG3's priority tiles in front, colour math on BG2
@@ -38,8 +43,13 @@ are imported from the harness's dumps ([Importing a scene](../tools/dump/README.
 
 ## Animation
 
-`tools/animation/import-animation.py` makes a scene's animation from dumps of the game's own frames:
-the scene's, then the ones after it. The renderer doesn't draw it yet. `assets/animation` holds only what changes from frame to frame, in little-endian files
+`dkc_jungle` is animated from dumps of the game's own frames, none by hand: the scene's, then the ones
+after it. Between frames the game scrolls the three backgrounds (BG3 in 4 bands down the
+picture), moves its sprites, and writes their tiles, columns of the level and a sprite palette. The dumps hold
+all of it, so every frame can be checked against the emulator's picture: all 120 match it exactly, at
+5 bits a channel ([Snes9x's colour math](#snes9xs-colour-math)).
+
+`assets/animation` holds only what changes from frame to frame, in little-endian files
 that the shader reads as they are:
 
 | File | Contents |
@@ -53,7 +63,12 @@ that the shader reads as they are:
 
 The registers' list has every field that changes over the animation, from line 0, and again at each
 line where it changes. The colours' list has the colours that the game wrote while the picture was
-drawn (an HDMA gradient), each from the first line drawn with it, over the frame's CGRAM.
+drawn (an HDMA gradient), each from the first line drawn with it, over the frame's CGRAM. `dkc_jungle`
+has 2 different gradients in its 120 frames.
+
+`AnimateMemory` writes all of a frame's blocks, and `AnimateRegisters` every field that changes, on
+every line, so no frame depends on the one drawn before. `AnimatedPalettes` works out each line's
+colours from the frame's list, in place of the scene's `cgram-writes.bin`.
 
 To animate a scene, [import it](../tools/dump/README.md#importing-a-scene), then dump its frame again and
 the ones after it, outside this repository, each into a directory named by its number, and import those:
@@ -69,6 +84,8 @@ picture is drawn, or that is in high resolution, and an animation where no block
 no register and no colour down the picture, as ZGAL can't load an empty file. It takes what
 `tools/dump/check-scene.py` draws, which has Mode 7 and mosaic: the renderer doesn't draw those yet
 ([Not supported](#not-supported)).
+
+The files grow with the number of frames: `dkc_jungle`'s 120 take 121 KB, most of it tiles and OAM.
 
 ## Supported
 
@@ -90,12 +107,12 @@ no register and no colour down the picture, as ZGAL can't load an empty file. It
 - Colour writes while the picture is drawn (HDMA gradients), replayed line by line.
 - Pictures of 224 lines.
 
-Only what `dkc_jungle` uses has been compared with a Snes9x picture: mode 1 with BG3's priority
-tiles in front, 8 x 8 tiles, 32 and 64-entry-wide maps, a halved subtraction of the fixed colour on
-BG2 at full brightness, the HDMA colour writes, and sprites of 8 x 8 and 16 x 16 pixels, some flipped
-horizontally, all at priority 3, with at most 11 sprites and 13 tiles on a line. The rest is checked
-only against `tools/dump/check-scene.py`'s redraw, which is itself matched to Snes9x on that one
-scene:
+Only what `dkc_jungle`'s 120 frames use has been compared with Snes9x's pictures: mode 1 with BG3's
+priority tiles in front, 8 x 8 tiles, 32 and 64-entry-wide maps, a halved subtraction of the fixed
+colour on BG2 at full brightness, the HDMA colour writes, and sprites of 8 x 8 and 16 x 16 pixels,
+some flipped horizontally, all at priority 3, with at most 22 sprites and 27 tiles on a line. The
+rest is checked only against `tools/dump/check-scene.py`'s redraw, which is itself matched to Snes9x
+on that one scene:
 
 - backgrounds: modes 0 and 3, 16 x 16 tiles and 64-entry-tall maps;
 - sprites: the other sizes and priorities, vertical flips, OBSEL's base and gap, the limits of 32
@@ -143,6 +160,12 @@ on the CPU:
 - `tests/snes/sprites_test.py` does the same for the whole scenes, and for made-up sprite tables: every
   size and flip, priorities in each mode, both limits, priority rotation, tile addresses that change
   by line, the picture's edges, the sprites on each screen and in their window, and colour math.
+- `tests/snes/animation_test.py` draws frames of each scene's animation, some after it starts again, and
+  compares each with the same redraw of the memory, registers and colour writes that
+  `assets/animation` holds for it. It does the same for a made-up animation of random frames, as a
+  scene's picture can hide a change.
 
-The expected and received pictures of both tests are in `build/screenshots/snes_backgrounds`
-(`build/screenshots-web` for the web).
+`make test-tools` tests `import-animation.py` on made-up dumps.
+
+The expected and received pictures are in `build/screenshots/snes_backgrounds`, and the scenes'
+animations' in `build/screenshots/snes_animation` (`build/screenshots-web` for the web).
