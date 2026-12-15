@@ -481,6 +481,17 @@ class Snes(Frame):
         self.r["CGADSUB"] = 0x81
         self.assertEqual(self.differences((16, 7, 8, 8, self.colour(29, 29, 29))), [])
 
+    def test_halved_addition(self):
+        """Snes9x's greens have a sixth bit, a copy of the top one: (2 * 16 + 1 + 2 * 17 + 1) / 4 is
+        17, where 5 bits would give (16 + 17) / 2 = 16, as they do for red and blue."""
+        self.vram[0x1000 + 32 + 2] = 1
+        self.cgram[1] = 16 | 16 << 5 | 16 << 10
+        self.r.update(CGADSUB=0x41, COLDATA=17 | 17 << 5 | 17 << 10)
+        self.assertEqual(self.differences((16, 7, 8, 8, self.colour(16, 17, 16))), [])
+        # Only where both have it
+        self.r["COLDATA"] = 15 | 15 << 5 | 15 << 10
+        self.assertEqual(self.differences((16, 7, 8, 8, self.colour(15, 15, 15))), [])
+
     def test_brightness(self):
         """Snes9x dims both colours to the brightness before the colour math, rounding each, and
         clips a sum at the dimmed white."""

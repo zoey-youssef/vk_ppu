@@ -134,12 +134,12 @@ on that one scene:
 
 Snes9x dims both colours to the brightness first, rounding each, and clips a sum at the dimmed white,
 where the PPU adds first and dims the result. Before halving a difference it also clears the lowest
-red and blue bit of the colour it subtracts. The renderer does the same (the harness's
-docs/dump.md, "Super Nintendo"), so it can be a level of 31 off the hardware in fades and halved
-differences, where it matches Snes9x.
+red and blue bit of the colour it subtracts. And its greens have a sixth bit, a copy of the top one,
+which carries into a halved sum where both greens are 16 or more. The renderer does the same (the
+harness's docs/dump.md, "Super Nintendo", has all but the carry), so it can be a level of 31 off the
+hardware in fades, halved differences and halved sums, where it matches Snes9x.
 
-Snes9x also keeps a sixth bit of green through colour math, which the renderer doesn't have. The
-pictures agree at 5 bits a channel, so a scene's reference check has a tolerance of 4
+The renderer doesn't keep the sixth bit in its result, as Snes9x does. The pictures agree at 5 bits a channel, so a scene's reference check has a tolerance of 4
 (`tests/reference/<scene>.tolerance`): the largest difference the sixth bit makes once widened to
 8 bits. Widened 5-bit levels are 8 or more apart, but near either end of the range a green level one
 off, in the sixth bit's direction, can still be within 4 of Snes9x's (its green 3 is 12, our level 2

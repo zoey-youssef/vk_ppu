@@ -540,7 +540,8 @@ def snes_row(vram, cgram, oam, r, row, cache):
     """A row's colours as 5-bit (red, green, blue), with Snes9x's colour math: it dims both
     colours to the brightness first, rounding each, clips a sum at the dimmed white, and before
     halving a difference clears the subtracted colour's lowest red and blue bit (the harness's
-    docs/dump.md, "Super Nintendo")."""
+    docs/dump.md, "Super Nintendo"). Its greens have a sixth bit, a copy of the top one, which
+    carries into a halved sum where both greens are 16 or more (COLOR_ADD::fn1_2 in its gfx.h)."""
     mode = r["BGMODE"] & 7
     brightness = r["INIDISP"] & 15
 
@@ -602,6 +603,8 @@ def snes_row(vram, cgram, oam, r, row, cache):
             v = [max(p - q, 0) for p, q in zip(a, b)]
         else:
             v = [p + q for p, q in zip(a, b)]
+            if halve:
+                v[1] += (a[1] & b[1]) >> 4  # The carry from the greens' sixth bits
         out.append(tuple(c >> 1 for c in v) if halve else tuple(min(c, w) for c, w in zip(v, white)))
     return out
 

@@ -463,7 +463,12 @@
                 [taken (if halve (bitand other (uvec3 #x1E #x1F #x1E)) other)]
                 [result (cond [(not math) mainColor]
                               [subtract (/ (- (max mainColor taken) taken) (if halve (uvec3 2) (uvec3 1)))]
-                              [halve (/ (+ mainColor other) (uvec3 2))]
+                              ;; Snes9x's greens have a sixth bit, a copy of the top one, so where both
+                              ;; have it there's a carry
+                              [halve (/ (+ mainColor
+                                           other
+                                           (uvec3 0 (shr (bitand mainColor.y other.y) 4) 0))
+                                        (uvec3 2))]
                               ;; A sum is clipped at the dimmed white
                               [else (min (+ mainColor other) (dimmed #x7FFF brightness))])])
            (store! picture (ivec2 globalInvocationId.xy)
