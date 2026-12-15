@@ -1,8 +1,8 @@
 # ppu
 
 Retro picture processing units as Vulkan compute pipelines, written in ZGAL (zgal, the
-`external/zgal` submodule). The NES, the Genesis and the PC Engine; SNES support is still planned
-(its scene tools are ready).
+`external/zgal` submodule). The NES, the Genesis, the PC Engine and the SNES (its backgrounds so
+far).
 
 ## Build and test
 
@@ -29,6 +29,7 @@ runs `make test` and `make test-web` on the Mac's.
 - [nes/README.md](nes/README.md): the NES PPU, its games and what it supports
 - [genesis/README.md](genesis/README.md): the Genesis VDP, its scenes, what it supports and its tests
 - [pce/README.md](pce/README.md): the PC Engine's VDC and VCE, its scenes, what it supports and its tests
+- [snes/README.md](snes/README.md): the SNES PPU, its scenes, what it supports and its tests
 - [tools/dump/README.md](tools/dump/README.md): which tool dumps which system, checking and
   importing a scene from the harness, and ROM licensing
 - [tools/dump/genesis.md](tools/dump/genesis.md): the Sega CD dump tools and their files

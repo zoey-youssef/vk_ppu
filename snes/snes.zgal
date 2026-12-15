@@ -1,0 +1,335 @@
+;; The Super Nintendo's picture processing unit (PPU), as a ZGAL shader and graph that its scenes'
+;; programs import. It draws a frame from the PPU's memories and per-line registers as the game
+;; harness's docs/dump.md lays them out (README.md links to it), so dumps load as they are. The
+;; reference is Snes9x, whose pictures the scenes must match, colour math's rounding included.
+;; README.md lists what is supported.
+;;
+;; Two passes: LinePalettes works out the colours each line was drawn with, replaying the game's
+;; writes to CGRAM while the picture was drawn (an HDMA gradient, say), and Ppu draws the picture.
+;; Each of Ppu's invocations draws one pixel on its own, without shared memory, from the registers
+;; its line was drawn with. Sprites aren't drawn yet.
+
+;; What every system's PPU shares: Show
+(import "../common/ppu.zgal")
+
+;; 32K words, which hold the backgrounds' tile maps and tiles (and the sprites' tiles)
+(struct Vram
+  (words (array uint16 32768)))
+;; 256 colours, 0bbbbbgggggrrrrr each: the backgrounds' palettes, then 8 sprite palettes of 16 from
+;; colour 128
+(struct Cgram
+  (colors (array uint16 256)))
+;; The sprite table: 128 sprites of 4 bytes (X, Y, tile, attributes), then 2 bits a sprite (X's bit 8
+;; and the size). Not drawn yet.
+(struct Oam
+  (low (array uint8 512))
+  (high (array uint8 32)))
+
+;; The registers a line was drawn with: the harness's 45 fields, each the last byte written to the
+;; register unless the field's constant below says otherwise. They're an array so that a background's
+;; can be picked by its number.
+(struct LineRegisters
+  (fields (array uint16 45)))
+
+;; LineRegisters.fields, by the harness's names
+(define regInidisp 0)  ; Bit 7 forced blank, bits 0 to 3 the brightness
+(define regBgmode 3)   ; Bits 0 to 2 the mode, bit 3 BG3 in front in mode 1, bits 4 to 7 16 x 16 tiles
+(define regBg1sc 5)    ; BGnSC: n - 1 more, for BG2 to BG4
+(define regBg12nba 9)  ; The tiles' base of BG1 (bits 0 to 3) and BG2 (4 to 7); BG34NBA after it
+(define regBg1hofs 11) ; BGnHOFS, then BGnVOFS, for each background in turn: 10 bits each
+(define regW12sel 28)  ; W12SEL, W34SEL and WOBJSEL: which windows each layer uses, 4 bits a layer
+(define regWh0 31)     ; WH0 to WH3: window 1's left and right, then window 2's
+(define regWbglog 35)  ; How each background's windows combine, 2 bits each; WOBJLOG after it
+(define regTm 37)      ; TM, TS, TMW, TSW: the layers on the main and sub screens, and windowed there
+(define regTs 38)
+(define regTmw 39)
+(define regTsw 40)
+(define regCgwsel 41)
+(define regCgadsub 42)
+(define regColdata 43) ; The fixed colour, a word 0bbbbbgggggrrrrr
+
+;; The picture's 224 lines: row i is scanline i + 1. A 239-line frame (SETINI's overscan bit) has 239
+;; rows, which fail to load.
+(define lineCount 224)
+(struct Registers
+  (lines (array LineRegisters 224)))
+
+;; A write to a memory while the picture was drawn (cgram-writes.bin), in the order made
+(struct MemoryWrite
+  (line uint16)
+  (atDot uint16)  ; The harness's dot
+  (index uint16)  ; The colour
+  (value uint16)) ; Its word after the write
+;; How many of each memory's writes a line was drawn with (line-writes.bin)
+(struct LineWrites
+  (palette uint16)
+  (vram uint16)
+  (scrollRam uint16)
+  (sprites uint16))
+(struct WritesPerLine
+  (lines (array LineWrites 224)))
+
+;; The colours each line was drawn with
+(struct LinePalette
+  (colors (array uint16 256)))
+
+;; Works out each line's colours: CGRAM, with the first of the game's writes that the line's count
+;; says it was drawn with applied. One invocation a colour, which reads every write once.
+(compute-material LinePalettes
+  (workgroup 64)
+  (bindings
+   (cgram (buffer Cgram))
+   (writes (buffer-array MemoryWrite))
+   (counts (buffer WritesPerLine))
+   (palettes (buffer-array LinePalette)))
+
+  (compute
+   (let* ([color globalInvocationId.x])
+     (unless (< color 256) (return!))
+     ;; A line starts from the line before's colour, which this invocation wrote, and the writes
+     ;; after the line before's count
+     (for ([y (range (uint 0) lineCount)])
+       (let* ([first (if (= y 0) (uint 0) (uint (.palette (at counts.lines (- y 1)))))]
+              [before (if (= y 0)
+                          (uint (at cgram.colors color))
+                          (uint (at (.colors (at palettes (- y 1))) color)))]
+              [value (fold ([value before]) ([k (range first (uint (.palette (at counts.lines y))))])
+                       (if (= (uint (.index (at writes k))) color) (uint (.value (at writes k))) value))])
+         (write! (at (.colors (at palettes y)) color) (uint16 value)))))))
+
+;; LinePalettes for a frame whose colours didn't change while it was drawn: every line has CGRAM's
+(compute-material SamePalettes
+  (workgroup 64)
+  (bindings
+   (cgram (buffer Cgram))
+   (palettes (buffer-array LinePalette)))
+
+  (compute
+   (let* ([color globalInvocationId.x])
+     (unless (< color 256) (return!))
+     (for ([y (range (uint 0) lineCount)])
+       (write! (at (.colors (at palettes y)) color) (uint16 (at cgram.colors color)))))))
+
+;; The modes drawn (0, 1 and 3), as an order of the layers: 0 mode 0, 1 mode 1, 2 mode 1 with BG3's
+;; priority tiles in front, 3 mode 3, 4 any other mode, which draws no background
+(define (layerOrder [bgmode : uint]) : uint
+  (let* ([mode (bitand bgmode 7)])
+    (cond [(= mode 0) (uint 0)]
+          [(= mode 1) (if (= (bitand bgmode 8) 0) (uint 1) (uint 2))]
+          [(= mode 3) (uint 3)]
+          [else (uint 4)])))
+
+;; Each background's bits a pixel in each order, 4 entries an order (0: the mode has no such
+;; background)
+(define backgroundBits (array uint 2 2 2 2  4 4 2 0  4 4 2 0  8 4 0 0  0 0 0 0))
+
+;; Where each background's pixels are in each order, front to back, 8 entries an order: background n's
+;; without priority at 2n, with it at 2n + 1. The gaps are the sprites' 4 priorities (SN2), as in
+;;   mode 0:          S3 1H 2H S2 1L 2L S1 3H 4H S0 3L 4L
+;;   mode 1:          S3 1H 2H S2 1L 2L S1 3H S0 3L
+;;   mode 1, BG3 on:  3H S3 1H 2H S2 1L 2L S1 S0 3L
+;;   mode 3:          S3 1H S2 2H S1 1L S0 2L
+(define layerDepths
+  (array uint 4 1 5 2 10 7 11 8
+              4 1 5 2 9 7 15 15
+              5 2 6 3 9 0 15 15
+              5 1 7 3 15 15 15 15))
+(define noDepth 15)  ; Behind everything: the backdrop
+(define backdrop 5)  ; The layer number colour math gives the backdrop (0 to 3 are the backgrounds)
+
+;; Draws the picture
+(compute-material Ppu
+  (workgroup 16 16)
+  (bindings
+   (vram (buffer Vram))
+   (palettes (buffer-array LinePalette))
+   (registers (buffer Registers))
+   (picture (storage-image)))
+
+  ;; Line y's register field i
+  (define (field [y : uint] [i : uint]) : uint
+    (at (.fields (at registers.lines y)) i))
+
+  ;; Background n's pixel at x of line y with bits bits a pixel: 0 where it's transparent, or its
+  ;; colour in bits 0 to 7 and its priority in bit 8. A tile map entry is the vertical and horizontal
+  ;; flips (bits 15 and 14), the priority, the palette (3 bits) and the tile (10 bits). A tile is
+  ;; 8 words a pair of bit planes, a word a row with the even plane in its low byte.
+  (define (backgroundPixel [y : uint] [n : uint] [bits : uint] [x : uint]) : uint
+    (let* ([screen (field y (+ regBg1sc n))]
+           [base (bitand (shr (field y (+ regBg12nba (/ n 2))) (* 4 (bitand n 1))) 15)]
+           [size (if (= (bitand (shr (field y regBgmode) (+ 4 n)) 1) 0) (uint 8) (uint 16))]
+           [mapX (+ x (field y (+ regBg1hofs (* n 2))))]
+           [mapY (+ y 1 (field y (+ regBg1hofs (* n 2) 1)))]
+           [tileX (/ mapX size)]
+           [tileY (/ mapY size)]
+           ;; 1, 2 or 4 maps of 32 x 32 entries (1024 words): side by side, one above the other, or both
+           [map (+ (shl (shr screen 2) 10)
+                   (bitand tileX 31)
+                   (shl (bitand tileY 31) 5)
+                   (if (= (bitand screen 1) 0) (uint 0) (shl (bitand (shr tileX 5) 1) 10))
+                   (if (= (bitand screen 2) 0)
+                       (uint 0)
+                       (shl (bitand (shr tileY 5) 1) (if (= (bitand screen 1) 0) (uint 10) (uint 11)))))]
+           [entry (at vram.words (bitand map #x7FFF))]
+           [column (if (= (bitand entry #x4000) 0) (remainder mapX size) (- size 1 (remainder mapX size)))]
+           [row (if (= (bitand entry #x8000) 0) (remainder mapY size) (- size 1 (remainder mapY size)))]
+           ;; A 16 x 16 tile is 4 tiles: the one named, the next, and those 16 after them
+           [tile (bitand (+ (bitand entry #x3FF) (shr column 3) (shl (shr row 3) 4)) #x3FF)]
+           [address (+ (shl base 12) (* tile bits 4) (bitand row 7))]
+           [bit (- 7 (bitand column 7))]
+           [value (fold ([value (uint 0)]) ([pair (range (uint 0) (/ bits 2))])
+                    (let* ([word (at vram.words (bitand (+ address (* pair 8)) #x7FFF))])
+                      (bitor value
+                             (shl (bitor (bitand (shr word bit) 1) (shl (bitand (shr word (+ bit 8)) 1) 1))
+                                  (* pair 2)))))])
+      (if (= value 0)
+          (uint 0)
+          (bitor (if (= bits 8)
+                     value
+                     (+ value
+                        (shl (bitand (shr entry 10) 7) bits)
+                        ;; Mode 0's backgrounds each have 32 colours of their own
+                        (if (= (bitand (field y regBgmode) 7) 0) (* n 32) (uint 0))))
+                 (shl (bitand (shr entry 13) 1) 8)))))
+
+  ;; Whether x is in layer's window (layers 0 to 3, or backdrop: the colour window)
+  (define (inWindow [y : uint] [layer : uint] [x : uint]) : bool
+    (let* ([select (bitand (shr (field y (+ regW12sel (/ layer 2))) (* 4 (bitand layer 1))) 15)]
+           [logic (if (< layer 4)
+                      (bitand (shr (field y regWbglog) (* 2 layer)) 3)
+                      (bitand (shr (field y (+ regWbglog 1)) (* 2 (- layer 4))) 3))]
+           [one (not= (bitand select 2) 0)]
+           [two (not= (bitand select 8) 0)]
+           [a (not= (and (>= x (field y regWh0)) (<= x (field y (+ regWh0 1))))
+                    (not= (bitand select 1) 0))]
+           [b (not= (and (>= x (field y (+ regWh0 2))) (<= x (field y (+ regWh0 3))))
+                    (not= (bitand select 4) 0))])
+      (cond [(and one two)
+             (cond [(= logic 0) (or a b)]
+                   [(= logic 1) (and a b)]
+                   [(= logic 2) (not= a b)]
+                   [else (= a b)])]
+            [one a]
+            [two b]
+            [else #f])))
+
+  ;; Where background n's pixel is in the screen's order, or noDepth where it's transparent, not on
+  ;; the screen (enabled, TM or TS), or hidden by its window (windowed, TMW or TSW)
+  (define (depth [y : uint] [order : uint] [n : uint] [pixel : uint] [enabled : uint] [windowed : uint]
+                 [x : uint]) : uint
+    (if (or (= pixel 0)
+            (= (bitand (shr enabled n) 1) 0)
+            (and (not= (bitand (shr windowed n) 1) 0) (inWindow y n x)))
+        (uint noDepth)
+        (at layerDepths (+ (* order 8) (* n 2) (shr pixel 8)))))
+
+  ;; The front pixel of a screen: its colour in bits 0 to 7 and its layer (backdrop for colour 0
+  ;; behind every layer) from bit 8
+  (define (screenPixel [y : uint] [order : uint] [enabled : uint] [windowed : uint] [x : uint]
+                       [p0 : uint] [p1 : uint] [p2 : uint] [p3 : uint]) : uint
+    (let* ([d0 (depth y order 0 p0 enabled windowed x)]
+           [d1 (depth y order 1 p1 enabled windowed x)]
+           [d2 (depth y order 2 p2 enabled windowed x)]
+           [d3 (depth y order 3 p3 enabled windowed x)]
+           [front (min (min d0 d1) (min d2 d3))])
+      (cond [(= front noDepth) (shl (uint backdrop) 8)]
+            [(= front d0) (bitand p0 255)]
+            [(= front d1) (bitor (bitand p1 255) (shl (uint 1) 8))]
+            [(= front d2) (bitor (bitand p2 255) (shl (uint 2) 8))]
+            [else (bitor (bitand p3 255) (shl (uint 3) 8))])))
+
+  ;; A colour word's 5-bit channels, dimmed to the brightness as Snes9x does: each rounded
+  (define (dimmed [word : uint] [brightness : uint]) : uvec3
+    (/ (+ (* (uvec3 (bitand word 31) (bitand (shr word 5) 31) (bitand (shr word 10) 31)) brightness 2)
+          (uvec3 15))
+       (uvec3 30)))
+
+  ;; Where colour math's clip (to black) and prevent settings (CGWSEL's bits 6-7 and 4-5) apply:
+  ;; never, outside the colour window, inside it, or always
+  (define (inRegion [setting : uint] [colorWindow : bool]) : bool
+    (cond [(= setting 0) #f]
+          [(= setting 1) (not colorWindow)]
+          [(= setting 2) colorWindow]
+          [else #t]))
+
+  ;; Background n's pixel (backgroundPixel) where it's on either screen and the mode has it, else 0
+  (define (pixelOf [y : uint] [order : uint] [n : uint] [shown : uint] [x : uint]) : uint
+    (let* ([bits (at backgroundBits (+ (* order 4) n))])
+      (if (or (= bits 0) (= (bitand (shr shown n) 1) 0))
+          (uint 0)
+          (backgroundPixel y n bits x))))
+
+  (compute
+   (let* ([x globalInvocationId.x]
+          [y globalInvocationId.y])
+     ;; The dispatch is a whole number of workgroups: past the picture there's no pixel and no line
+     (unless (all (lessThan (ivec2 globalInvocationId.xy) (image-size picture))) (return!))
+     (if (not= (bitand (field y regInidisp) #x80) 0)
+         ;; Forced blank: black, whatever the other registers hold
+         (store! picture (ivec2 globalInvocationId.xy) (vec4 0.0 0.0 0.0 1.0))
+         (let* ([order (layerOrder (field y regBgmode))]
+                [shown (bitor (field y regTm) (field y regTs))]
+                [p0 (pixelOf y order 0 shown x)]
+                [p1 (pixelOf y order 1 shown x)]
+                [p2 (pixelOf y order 2 shown x)]
+                [p3 (pixelOf y order 3 shown x)]
+                [mainPixel (screenPixel y order (field y regTm) (field y regTmw) x p0 p1 p2 p3)]
+                [subPixel (screenPixel y order (field y regTs) (field y regTsw) x p0 p1 p2 p3)]
+                [brightness (bitand (field y regInidisp) 15)]
+                [cgwsel (field y regCgwsel)]
+                [cgadsub (field y regCgadsub)]
+                [colorWindow (inWindow y backdrop x)]
+                [clip (inRegion (bitand (shr cgwsel 6) 3) colorWindow)]
+                [mainColor (if clip
+                               (uvec3 0)
+                               (dimmed (at (.colors (at palettes y)) (bitand mainPixel 255)) brightness))]
+                [math (and (not= (bitand (shr cgadsub (shr mainPixel 8)) 1) 0)
+                           (not (inRegion (bitand (shr cgwsel 4) 3) colorWindow)))]
+                [fixedColor (dimmed (field y regColdata) brightness)]
+                ;; With CGWSEL's bit 1, the sub screen, or the fixed colour where it shows the
+                ;; backdrop: only the sub screen's colour is halved
+                [subShown (and (not= (bitand cgwsel 2) 0) (not= (shr subPixel 8) backdrop))]
+                [other (if subShown (dimmed (at (.colors (at palettes y)) (bitand subPixel 255)) brightness) fixedColor)]
+                [halve (and (or subShown (= (bitand cgwsel 2) 0))
+                            (not clip)
+                            (not= (bitand cgadsub #x40) 0))]
+                [subtract (not= (bitand cgadsub #x80) 0)]
+                ;; Snes9x clears the lowest red and blue bit of a colour it subtracts before halving
+                [taken (if halve (bitand other (uvec3 #x1E #x1F #x1E)) other)]
+                [result (cond [(not math) mainColor]
+                              [subtract (/ (- (max mainColor taken) taken) (if halve (uvec3 2) (uvec3 1)))]
+                              [halve (/ (+ mainColor other) (uvec3 2))]
+                              ;; A sum is clipped at the dimmed white
+                              [else (min (+ mainColor other) (dimmed #x7FFF brightness))])])
+           (store! picture (ivec2 globalInvocationId.xy)
+                   (vec4 (/ (vec3 (bitor (shl result (uvec3 3)) (shr result (uvec3 2)))) 255.0) 1.0)))))))
+
+
+;; Draws a scene from the files of its assets: a picture of 256 x 224. paletteWrites: whether the game
+;; wrote colours while the picture was drawn (assets/cgram-writes.bin isn't empty), which then are
+;; replayed line by line; ZGAL can't load an empty file.
+(graph SnesGraph
+  (parameter headless bool)
+  (parameter capture bool)
+  (parameter paletteWrites bool)
+  (buffer-file vram Vram "vram.bin")
+  (buffer-file cgram Cgram "cgram.bin")
+  (buffer-file registers Registers "registers.bin")
+  (buffer-file writes MemoryWrite "cgram-writes.bin" #:when paletteWrites)
+  (buffer-file counts WritesPerLine "line-writes.bin" #:when paletteWrites)
+  (buffer palettes LinePalette 224 #:frames per-frame)
+  (image picture rgba8 (fixed 256 224) #:frames per-frame)
+  (sampler nearest #:filter nearest)
+  ;; Shown in a window; headless, the capture reads the picture
+  (target screen (surface #:depth none) #:when (not headless))
+
+  (material replaying LinePalettes cgram writes counts palettes #:invocations (256) #:when paletteWrites)
+  (material copying SamePalettes cgram palettes #:invocations (256) #:when (not paletteWrites))
+  (material ppu Ppu vram palettes registers picture #:invocations (256 224))
+  (material showing Show picture (pictureSampler nearest) #:when (not headless))
+
+  (dispatch replay replaying #:when paletteWrites)
+  (dispatch copy copying #:when (not paletteWrites))
+  (dispatch render ppu)
+  (draw show screen showing 3 #:when (not headless))
+  (readback captured picture #:when capture))

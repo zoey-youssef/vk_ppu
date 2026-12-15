@@ -73,8 +73,14 @@ PCE_TEST = tests/pce/pce_background.zgal
 $(eval $(call zgal-program,$(PCE_TEST),$(OUT)/pce_background,pce_background))
 $(eval $(call zgal-web-program,$(PCE_TEST),$(OUT)/web/pce_background))
 
+# And the Super Nintendo's (tests/snes/backgrounds_test.py)
+SNES_TEST = tests/snes/snes_backgrounds.zgal
+$(eval $(call zgal-program,$(SNES_TEST),$(OUT)/snes_backgrounds,snes_backgrounds))
+$(eval $(call zgal-web-program,$(SNES_TEST),$(OUT)/web/snes_backgrounds))
+
 # Runs every test even if one fails
-test: all $(OUT)/compare_screenshots $(OUT)/genesis_planes/genesis_planes $(OUT)/pce_background/pce_background
+test: all $(OUT)/compare_screenshots $(OUT)/genesis_planes/genesis_planes $(OUT)/pce_background/pce_background \
+		$(OUT)/snes_backgrounds/snes_backgrounds
 	@status=0; \
 	tests/genesis/planes_test.py $(OUT)/compare_screenshots native || status=1; \
 	tests/genesis/sprites_test.py $(OUT)/compare_screenshots native || status=1; \
@@ -82,11 +88,13 @@ test: all $(OUT)/compare_screenshots $(OUT)/genesis_planes/genesis_planes $(OUT)
 	tests/pce/background_test.py $(OUT)/compare_screenshots native || status=1; \
 	tests/pce/sprites_test.py $(OUT)/compare_screenshots native || status=1; \
 	tests/pce/animation_test.py $(OUT)/compare_screenshots native || status=1; \
+	tests/snes/backgrounds_test.py $(OUT)/compare_screenshots native || status=1; \
 	tests/run_screenshot_tests.sh $(OUT)/compare_screenshots $(RECEIVED) $(CAPTURE_FRAMES) native $(GAMES) || status=1; \
 	exit $$status
 
 # The web builds' frames, under Node with Dawn, against the same approved screenshots
-test-web: web $(OUT)/compare_screenshots $(OUT)/web/genesis_planes $(OUT)/web/pce_background
+test-web: web $(OUT)/compare_screenshots $(OUT)/web/genesis_planes $(OUT)/web/pce_background \
+		$(OUT)/web/snes_backgrounds
 	@status=0; \
 	tests/genesis/planes_test.py $(OUT)/compare_screenshots web || status=1; \
 	tests/genesis/sprites_test.py $(OUT)/compare_screenshots web || status=1; \
@@ -94,6 +102,7 @@ test-web: web $(OUT)/compare_screenshots $(OUT)/web/genesis_planes $(OUT)/web/pc
 	tests/pce/background_test.py $(OUT)/compare_screenshots web || status=1; \
 	tests/pce/sprites_test.py $(OUT)/compare_screenshots web || status=1; \
 	tests/pce/animation_test.py $(OUT)/compare_screenshots web || status=1; \
+	tests/snes/backgrounds_test.py $(OUT)/compare_screenshots web || status=1; \
 	tests/run_screenshot_tests.sh $(OUT)/compare_screenshots $(OUT)/screenshots-web $(CAPTURE_FRAMES) web $(GAMES) || status=1; \
 	exit $$status
 
@@ -118,6 +127,7 @@ test-scripts: $(OUT)/compare_screenshots
 	tests/compare_screenshots_test.py $(OUT)/compare_screenshots
 	tests/run_screenshot_tests_test.sh
 	tests/pre_push_hook_test.sh
+	tests/snes/backgrounds_test.py --check-masks
 
 .PHONY: all clean test approve-screenshots web test-web test-tools test-scripts
 

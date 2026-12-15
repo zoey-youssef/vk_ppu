@@ -44,8 +44,9 @@ format changes; ppu reads versions 1 and 2. In short:
 
 The Genesis and PC Engine renderers draw a scene from its memory files and register rows only, so
 their scenes' frames must not write memory while they are drawn (their `*-writes.bin` files empty)
-until they apply the writes. SNES scenes may have writes: the SNES renderer is to replay them line
-by line, as `dkc_jungle`'s HDMA colour gradient needs ([snes/README.md](../../snes/README.md)).
+until they apply the writes. SNES scenes may have colour writes, which the SNES renderer replays line
+by line, as `dkc_jungle`'s HDMA colour gradient needs, but no VRAM or OAM writes yet
+([snes/README.md](../../snes/README.md)).
 `import-animation.py` takes a `perLine=yes` dump only when nothing changed while it was drawn
 (no writes, and on Genesis every line's registers those of `registers.bin`): it holds the memory as
 each frame ended.
