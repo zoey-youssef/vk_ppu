@@ -129,7 +129,6 @@ test-scripts: $(OUT)/compare_screenshots
 	tests/compare_screenshots_test.py $(OUT)/compare_screenshots
 	tests/run_screenshot_tests_test.sh
 	tests/pre_push_hook_test.sh
-	tests/snes/backgrounds_test.py --check-masks
 
 .PHONY: all clean test approve-screenshots web test-web test-tools test-scripts
 

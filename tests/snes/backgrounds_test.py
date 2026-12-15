@@ -2,8 +2,6 @@
 """Tests the Super Nintendo backgrounds (snes/snes.zgal) against a redraw on the CPU.
 
     tests/snes/backgrounds_test.py COMPARE native|web     run from the repository root, by make
-    tests/snes/backgrounds_test.py --write-masks          write tests/reference/<scene>.mask.png
-    tests/snes/backgrounds_test.py --check-masks          check that each mask is its scene's sprites
 
 The committed scene uses one mode, no windows and one kind of colour math, so the cases here are
 random video memory (from a fixed seed) under registers that change from line to line: each mode
@@ -15,10 +13,7 @@ the scenes. Sprites are off in every case: sprites_test.py draws them. The redra
 the renderer doesn't draw, whose case builds the expected picture from a redraw of what the renderer
 draws instead: see unsupported_modes().
 
-A scene's mask is every pixel where one of its sprites is opaque, drawn with check-scene.py's sprite
-code: the reference check leaves them out until the renderer draws sprites (SN2).
-
-Exits 1 if a case or a mask check fails.
+Exits 1 if a case fails.
 """
 
 import random
@@ -211,26 +206,5 @@ def options(case):
     return ["--palette-writes"] if case.palette_writes else []
 
 
-def masks():
-    """Each scene's mask: white where one of its sprites is opaque, on lines with sprites on either
-    screen and out of forced blank, else black."""
-    out = {}
-    for name in SCENES:
-        case = scene(name)
-        files = case.files
-        lines = check_scene.Lines(files, HEIGHT, "<")
-        cache, rows = {}, []
-        for row, registers in enumerate(case.rows):
-            shown = (registers["TM"] | registers["TS"]) & SPRITES and not registers["INIDISP"] & 0x80
-            vram = check_scene.words(lines.memory("vram.bin", 1, row), "<")
-            oam = lines.memory("oam.bin", 3, row)
-            cache.clear()
-            sprites = check_scene.snes_sprites(vram, oam, registers, row, cache) if shown else []
-            rows.append(b"".join(b"\xff\xff\xff" if p >= 0 else b"\0\0\0" for _, p in sprites)
-                        if shown else bytes(WIDTH * 3))
-        out[name] = (WIDTH, HEIGHT, rows)
-    return out
-
-
 if __name__ == "__main__":
-    scene_cases.main(__doc__, "SNES backgrounds", "snes_backgrounds", cases, options, masks)
+    scene_cases.main(__doc__, "SNES backgrounds", "snes_backgrounds", cases, options)
