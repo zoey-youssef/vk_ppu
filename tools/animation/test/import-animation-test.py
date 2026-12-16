@@ -362,6 +362,37 @@ class ImportPcEngine(Case):
         self.refuses("registers.bin isn't 7744 bytes")
 
 
+class ImportPcEngineCd(ImportPcEngine):
+    """A PC Engine CD scene, whose dumps differ in the console alone, so it takes the same ones."""
+
+    console = "PC Engine CD"
+
+    def test_takes_per_line_dumps(self):
+        """The harness's dumps of it are perLine=yes."""
+        second = pce_memory(7, 500)
+        self.write([pce_memory(), second])
+        for number in (FIRST, FIRST + 1):
+            dump = self.dumps / str(number)
+            for name, size in (("line-writes.bin", 8 * PCE_HEIGHT), ("palette-writes.bin", 0),
+                               ("vram-writes.bin", 0)):
+                (dump / name).write_bytes(bytes(size))
+            info = (dump / "info.txt").read_text()
+            counts = "paletteWrites=0\nvramWrites=0\nperLine=yes\n"
+            (dump / "info.txt").write_text(info.replace("perLine=no\n", counts))
+        second["sat.bin"][:2] = words(101 + 64)
+        (self.dumps / str(FIRST + 1) / "sat.bin").write_bytes(second["sat.bin"])
+        write_png(self.dumps / str(FIRST + 1) / "screenshot.png", WIDTH, PCE_HEIGHT, self.draw(second))
+        self.assertEqual(self.imports()[2:], (2, []))
+        self.assertEqual(self.unpack(1), ({2080: bytes(second["sat.bin"][:32])}, words(7, 500)))
+
+    def test_refuses_the_other_console(self):
+        """A PC Engine dump among a PC Engine CD scene's."""
+        self.write([pce_memory(), pce_memory()])
+        info = self.dumps / str(FIRST + 1) / "info.txt"
+        info.write_text(info.read_text().replace("PC Engine CD", "PC Engine"))
+        self.refuses("not a PC Engine CD dump of frame 101")
+
+
 SNES_HEIGHT = 224
 SNES_FIELDS = tool.check_scene.SNES_FIELDS
 

@@ -36,8 +36,8 @@ format changes; ppu reads versions 1 and 2. In short:
 - PC Engine `registers.bin` has a row per screenshot row. `gth dump` sets pce_fast's framing to
   Mesen's (242 rows from VDC line 14), so rows line up with Mesen dumps.
 - A PC Engine CD game's dump has `console=PC Engine CD` and is otherwise a PC Engine one, with the same
-  files: the disc adds RAM and sound, not video hardware. `check-scene.py` and `import-scene.py` take
-  it, but `import-animation.py` doesn't yet.
+  files: the disc adds RAM and sound, not video hardware. `check-scene.py`, `import-scene.py` and
+  `import-animation.py` take it as one.
 - SNES dumps come from Snes9x, which draws each line at dot 128 and rounds colour math its own way
   (the harness's ["Super Nintendo"][gth-snes]): a renderer that follows the PPU can be a level of
   31 off its screenshot in fades and halved subtractions. Its screenshot is 512 wide when a line of
@@ -54,9 +54,9 @@ by line, as `dkc_jungle`'s HDMA colour gradient needs, but no VRAM or OAM writes
 `import-animation.py` makes a scene's animation from dumps of its frame and the ones after it. What
 it takes depends on the system:
 
-- Genesis and PC Engine: it holds the memory as each frame ended, so it takes `perLine=no` dumps,
-  and `perLine=yes` ones only when nothing changed while the picture was drawn (no writes, and on
-  Genesis every line's registers those of `registers.bin`).
+- Genesis, PC Engine and PC Engine CD: it holds the memory as each frame ended, so it takes
+  `perLine=no` dumps, and `perLine=yes` ones only when nothing changed while the picture was drawn
+  (no writes, and on Genesis every line's registers those of `registers.bin`).
 - SNES: `perLine=yes` dumps only. It holds each line's registers and the colours written while the
   picture was drawn (`cgram-writes.bin`), and refuses VRAM and OAM writes while it was drawn, as
   well as high-resolution frames and the registers that `check-scene.py` refuses.

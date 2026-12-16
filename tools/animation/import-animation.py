@@ -8,11 +8,11 @@ each frame, named by the recording's frame number: the scene's own frame, then t
 without a gap. Writes <system>/<SCENE>/assets/animation/, which holds only what changes, in the
 layout that the system's README.md ("Animation") describes.
 
-A Genesis or PC Engine dump holds the memory as it was at its frame's end (perLine=no; a perLine=yes
-dump is taken only when the game changed nothing while the picture was drawn, so that it holds the
-same), but the game may write some while the picture is drawn. What the picture was drawn with is
-then partly the frame before's. So where a dump doesn't reproduce its own screenshot (as
-tools/dump/check-scene.py redraws it), each write since the frame before is undone if that brings
+A Genesis, PC Engine or PC Engine CD dump holds the memory as it was at its frame's end (perLine=no;
+a perLine=yes dump is taken only when the game changed nothing while the picture was drawn, so that
+it holds the same), but the game may write some while the picture is drawn. What the picture was
+drawn with is then partly the frame before's. So where a dump doesn't reproduce its own screenshot
+(as tools/dump/check-scene.py redraws it), each write since the frame before is undone if that brings
 the redraw closer, down to part of a tile. Every byte is one that the video chip held in this frame
 or the one before.
 
@@ -95,7 +95,7 @@ class Genesis(System):
 
 
 class PcEngine(System):
-    """As Genesis, for a PC Engine scene."""
+    """As Genesis, for a PC Engine or PC Engine CD scene."""
 
     blocks = (65536 + 1024 + 512) // BLOCK
     step = 2  # A word, which is what the game writes
@@ -193,7 +193,7 @@ class Snes(System):
 
 # By info.txt's console, as in import-scene.py, which has the dumps' format: the version it reads,
 # and each system's directory and files
-SYSTEMS = {"Genesis": Genesis, "PC Engine": PcEngine, "SNES": Snes}
+SYSTEMS = {"Genesis": Genesis, "PC Engine": PcEngine, "PC Engine CD": PcEngine, "SNES": Snes}
 
 
 def read_frame(directory, number, console):
@@ -364,18 +364,20 @@ def pack(system, frames):
 
 
 def import_animation(scene, dumps, root):
-    for console, (directory, sizes, _) in import_scene.SYSTEMS.items():
+    for directory, *_ in import_scene.SYSTEMS.values():
         assets = root / directory / scene / "assets"
         if (assets / "info.txt").is_file():
             break
     else:
         raise ValueError(f"no scene {scene}")
+    # Not from the directory: pce/ has the PC Engine's scenes and the PC Engine CD's
+    scene_info = dict(import_scene.read_info(assets / "info.txt"))
+    console = scene_info.get("console")
     if console not in SYSTEMS:
         raise ValueError(f"{scene} is a {console} scene, which this doesn't animate")
     out = assets / "animation"
     if out.exists():
         raise ValueError(f"{out} exists: delete it to import the animation again")
-    scene_info = dict(import_scene.read_info(assets / "info.txt"))
     first = int(scene_info["frame"])
     numbers = sorted(int(path.name) for path in dumps.iterdir() if path.name.isdigit())
     if len(numbers) < 2 or numbers != list(range(first, first + len(numbers))):
@@ -387,7 +389,7 @@ def import_animation(scene, dumps, root):
                 raise ValueError(f"{dumps / str(number)}: its {key} isn't the scene's")
         if Path(keys.get("recording", "")).name != scene_info["recording"]:
             raise ValueError(f"{dumps / str(number)}: not from the scene's recording")
-    names = (*sizes, *SYSTEMS[console].per_line)
+    names = (*import_scene.SYSTEMS[console][1], *SYSTEMS[console].per_line)
     if any((assets / name).read_bytes() != (dumps / str(first) / name).read_bytes() for name in names):
         raise ValueError(f"{dumps / str(first)} isn't the scene's dump")
 
