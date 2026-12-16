@@ -424,33 +424,6 @@
           [(= setting 2) colorWindow]
           [else #t]))
 
-  ;; How the windows let Snes9x draw Mode 7's background at x of a screen (windowed is its TMW or TSW):
-  ;; 0 hidden, else bit 0 with its own colour (not clipped to black, as the sub screen's never is) and
-  ;; bit 1 with colour math
-  (define (windowMode [y : uint] [windowed : uint] [isSub : bool] [x : uint]) : uint
-    (let* ([colorWindow (inWindow y backdrop x)]
-           [cgwsel (field y regCgwsel)])
-      (if (and (not= (bitand windowed 1) 0) (inWindow y 0 x))
-          (uint 0)
-          (bitor (if (and (not isSub) (inRegion (bitand (shr cgwsel 6) 3) colorWindow)) (uint 0) (uint 1))
-                 (if (inRegion (bitand (shr cgwsel 4) 3) colorWindow) (uint 0) (uint 2))))))
-
-  ;; The column that Mode 7 flipped horizontally shows at x. The PPU mirrors the line. Snes9x draws it in
-  ;; runs of columns with the same windowMode, and mirrors each within itself. They can only end at a
-  ;; window's edges.
-  (define (mirrored [y : uint] [windowed : uint] [isSub : bool] [x : uint]) : uint
-    (let* ([(left right)
-            (fold ([left (uint 0)] [right (uint 256)]) ([i (range (uint 0) 4)])
-              ;; Each window's left column, and the one after its right
-              (let* ([edge (+ (field y (+ regWh0 i)) (bitand i 1))]
-                     [ends (and (> edge 0)
-                                (< edge 256)
-                                (not= (windowMode y windowed isSub (- edge 1))
-                                      (windowMode y windowed isSub edge)))])
-                (values (if (and ends (<= edge x)) (max left edge) left)
-                        (if (and ends (> edge x)) (min right edge) right))))])
-      (- (+ left right) 1 x)))
-
   ;; The low 13 bits of register field i, signed
   (define (signed13 [y : uint] [i : uint]) : int
     (- (int (bitxor (bitand (field y i) #x1FFF) #x1000)) #x1000))
@@ -473,13 +446,13 @@
               (* a column))
            8)))
 
-  ;; The pixel of Mode 7's background at x of a screen (enabled is its TM or TS, and windowed its TMW or
-  ;; TSW), as backgroundPixel: its colour, without a priority, or 0
-  (define (mode7Pixel [y : uint] [enabled : uint] [windowed : uint] [isSub : bool] [x : uint]) : uint
-    (if (= (bitand enabled 1) 0)
+  ;; The pixel of Mode 7's background at x where it's on either screen (shown is TM | TS), as
+  ;; backgroundPixel: its colour, without a priority, or 0
+  (define (mode7Pixel [y : uint] [shown : uint] [x : uint]) : uint
+    (if (= (bitand shown 1) 0)
         (uint 0)
         (let* ([m7sel (field y regM7sel)]
-               [column (int (if (= (bitand m7sel 1) 0) x (mirrored y windowed isSub x)))]
+               [column (int (if (= (bitand m7sel 1) 0) x (- 255 x)))]
                [line (if (= (bitand m7sel 2) 0) (int (+ y 1)) (- 254 (int y)))]
                [centerX (signed13 y regM7x)]
                [centerY (signed13 y (+ regM7x 1))]
@@ -515,18 +488,13 @@
          (store! picture (ivec2 globalInvocationId.xy) (vec4 0.0 0.0 0.0 1.0))
          (let* ([order (layerOrder (field y regBgmode))]
                 [shown (bitor (field y regTm) (field y regTs))]
-                ;; Mode 7's can differ between the screens
-                [isMode7 (= order mode7Order)]
-                [p0 (if isMode7
-                        (mode7Pixel y (field y regTm) (field y regTmw) #f x)
-                        (pixelOf y order 0 shown x))]
-                [subP0 (if isMode7 (mode7Pixel y (field y regTs) (field y regTsw) #t x) p0)]
+                [p0 (if (= order mode7Order) (mode7Pixel y shown x) (pixelOf y order 0 shown x))]
                 [p1 (pixelOf y order 1 shown x)]
                 [p2 (pixelOf y order 2 shown x)]
                 [p3 (pixelOf y order 3 shown x)]
                 [p4 (spritesPixel y x)]
                 [mainPixel (screenPixel y order (field y regTm) (field y regTmw) x p0 p1 p2 p3 p4)]
-                [subPixel (screenPixel y order (field y regTs) (field y regTsw) x subP0 p1 p2 p3 p4)]
+                [subPixel (screenPixel y order (field y regTs) (field y regTsw) x p0 p1 p2 p3 p4)]
                 [brightness (bitand (field y regInidisp) 15)]
                 [cgwsel (field y regCgwsel)]
                 [cgadsub (field y regCgadsub)]

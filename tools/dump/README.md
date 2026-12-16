@@ -145,8 +145,12 @@ scrolls, Mode 7 matrices, flips and what's outside the map, mosaic, sprites, win
 math and brightness. It exits with 1 and names the seeds if any pixel differs, and keeps one ROM and
 dump on disk at a time. Run it by hand after a change to the SNES redraw; CI doesn't.
 
-Seeds 0 to 999 all redraw exactly (Snes9x at the commit the harness pins, a41e315). A ROM sets its
-registers once, so this says nothing of registers that change from line to line, which the scenes do.
+Seeds 0 to 999 all redraw exactly, on Snes9x f0e2f0d, which the harness pins from its commit f0d674e
+on. It needs that Snes9x or a newer one, so a newer harness than the one CI pins: the older one
+(a41e315) mirrored a flipped Mode 7 line in pieces where a window split it, or with a mosaic size that
+doesn't divide 256, so a few ROMs differ there. The scenes' dumps are from the older one, which draws
+them the same, as they flip nothing. A ROM sets its registers once, so this says nothing of registers
+that change from line to line, which the scenes do.
 
 [Checking `gth dump`](#checking-gth-dump) says how to get GTH and GTH_DATA.
 

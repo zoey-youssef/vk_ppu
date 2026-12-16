@@ -172,7 +172,8 @@ def mode7_cases():
         yield f"mode 7, outside the map {name}", mode7_view(90, M7SEL=m7sel)
     for name, flips in (("horizontally", 1), ("vertically", 2), ("both ways", 3)):
         yield f"mode 7 flipped {name}", mode7_view(91, M7SEL=0x80 | flips)
-    # Runs of columns that only the background's window makes, on each screen, then the colour window
+    # The flip mirrors the whole line: the background's window, on each screen, and the colour window
+    # don't change what a column shows
     windows_by_line = {f"WH{i}": random_by_line(92 + i, range(256)) for i in range(4)}
     flipped = mode7_view(92, M7SEL=0x01, W12SEL=0x0A, TS=1, CGWSEL=2, CGADSUB=0x01, **windows_by_line)
     yield "mode 7 flipped, with windows on the main screen", flipped.changed(TMW=1)

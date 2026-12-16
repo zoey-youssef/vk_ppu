@@ -24,7 +24,6 @@ See tools/dump/README.md, "Importing a scene".
 """
 
 import argparse
-import itertools
 import struct
 import sys
 import zlib
@@ -442,37 +441,10 @@ def snes_background(vram, r, n, row, cache):
     return out
 
 
-def snes_mode7_columns(r, windowed, sub):
-    """The column of the line that Mode 7 shows at each column of the main or the `sub` screen,
-    windowed as TMW or TSW say: each its own, but for the mosaic and the horizontal flip. The PPU
-    mirrors the whole line. Snes9x draws a line in runs of columns that are alike in whether the
-    background's window hides them and in what the colour window does, and mirrors each run within
-    itself (DrawTileNormal and DrawTileMosaic in its tileimpl.h), which this follows."""
-    block = (r["MOSAIC"] >> 4) + 1 if r["MOSAIC"] & 1 else 1
-    if not r["M7SEL"] & 1:
-        return [x - x % block for x in range(256)]
-    hidden = snes_window(r, 0) if windowed & 1 else [False] * 256
-    colour_window = snes_window(r, BACKDROP)
-    clip, prevent = r["CGWSEL"] >> 6 & 3, r["CGWSEL"] >> 4 & 3
-    columns = []
-    for _, run in itertools.groupby(
-        range(256),
-        lambda x: (
-            hidden[x],
-            not sub and snes_region(clip, colour_window[x]),
-            snes_region(prevent, colour_window[x]),
-        ),
-    ):
-        run = list(run)
-        left = run[0] // block * block
-        right = (run[-1] // block + 1) * block - 1
-        columns += [left + right - x // block * block for x in run]
-    return columns
-
-
-def snes_mode7(vram, r, row, columns):
-    """As snes_background, for Mode 7's one background, with the line's `columns` (of
-    snes_mode7_columns) instead of its own."""
+def snes_mode7(vram, r, row):
+    """As snes_background, for Mode 7's one background. The horizontal flip mirrors the whole line,
+    and the mosaic's blocks are counted from the left before it: a block shows column 255 less its
+    first."""
     def s13(v):
         return ((v & 0x1FFF) ^ 0x1000) - 0x1000
 
@@ -492,8 +464,12 @@ def snes_mode7(vram, r, row, columns):
     h, v = clip(s13(r["M7HOFS"]) - cx), clip(s13(r["M7VOFS"]) - cy)
     base_x = ((a * h) & ~63) + ((b * v) & ~63) + ((b * y) & ~63) + (cx << 8)
     base_y = ((c * h) & ~63) + ((d * v) & ~63) + ((d * y) & ~63) + (cy << 8)
+    block = (r["MOSAIC"] >> 4) + 1 if r["MOSAIC"] & 1 else 1
     out = []
-    for x in columns:
+    for x in range(256):
+        x -= x % block
+        if r["M7SEL"] & 1:
+            x = 255 - x
         px, py = (base_x + a * x) >> 8, (base_y + c * x) >> 8
         outside = (px | py) & ~1023
         tile = vram[(py >> 3 & 127) << 7 | (px >> 3 & 127)] & 255
@@ -586,7 +562,7 @@ def snes_row(vram, cgram, oam, r, row, cache):
     sprites = snes_sprites(vram, oam, r, row, cache)
     layers = {}
 
-    def screen(enabled, windowed, sub):
+    def screen(enabled, windowed):
         colours, sources = [0] * 256, [BACKDROP] * 256
         for layer, priority in snes_order(mode, r["BGMODE"] >> 3 & 1):
             if not enabled >> layer & 1:
@@ -594,21 +570,19 @@ def snes_row(vram, cgram, oam, r, row, cache):
             if layer == SPRITES:
                 pixels = [(c, 1) if p == priority else (0, 0) for c, p in sprites]
             else:
-                if mode == 7:
-                    found = snes_mode7(vram, r, row, snes_mode7_columns(r, windowed, sub))
-                else:
-                    if layer not in layers:
-                        layers[layer] = snes_background(vram, r, layer, row, cache)
-                    found = layers[layer]
-                pixels = [(c, 1) if v and p == priority else (0, 0) for v, c, p in found]
+                if layer not in layers:
+                    layers[layer] = (
+                        snes_mode7(vram, r, row) if mode == 7 else snes_background(vram, r, layer, row, cache)
+                    )
+                pixels = [(c, 1) if v and p == priority else (0, 0) for v, c, p in layers[layer]]
             hidden = snes_window(r, layer) if windowed >> layer & 1 else [False] * 256
             for x, (colour, shown) in enumerate(pixels):
                 if shown and not hidden[x]:
                     colours[x], sources[x] = colour, layer
         return colours, sources
 
-    main, main_sources = screen(r["TM"], r["TMW"], False)
-    sub, sub_sources = screen(r["TS"], r["TSW"], True)
+    main, main_sources = screen(r["TM"], r["TMW"])
+    sub, sub_sources = screen(r["TS"], r["TSW"])
     fixed = rgb(r["COLDATA"])
     white = dim((31, 31, 31))
     colour_window = snes_window(r, BACKDROP)

@@ -596,26 +596,35 @@ class Snes(Frame):
         rows += [(16, y, 8, 1, BLUE) for y in range(8, 224, 8)]
         self.assertEqual(self.differences((16, 0, 8, 7, GREEN), *rows), [])
 
-    def test_mode_7_flipped_with_a_window(self):
-        """Snes9x mirrors each run of columns that the windows leave alike within itself. With x 20 to
-        29 hidden those are 0 to 19 and 30 to 255, so x shows column 19 - x, then 285 - x. The
-        rectangles are worked out from DrawTileNormal (startx is Right - 1), not from check-scene.py."""
+    def test_mode_7_flipped_whole_line(self):
+        """The flip mirrors the whole line, whatever the windows hide or keep from colour math: x shows
+        column 255 - x. The PPU does, and so does the harness's Snes9x from f0e2f0d on. Before that it
+        mirrored each run of columns that the windows leave alike within itself."""
+        self.vram = [0] * 0x8000
+        self.mode_7_tile(2, 1, 1)  # columns 16 to 23, at x 232 to 239
+        self.mode_7_tile(30, 2, 2)  # 240 to 247, at x 8 to 15
+        self.r["M7SEL"] = 0x01
+        flipped = [(232, 0, 8, 7, RED), (8, 0, 8, 7, GREEN)]
+        self.assertEqual(self.differences(*flipped), [])
+        # The background's window hides x 12 to 29
+        self.r.update(W12SEL=0x02, WH0=12, WH1=29, TMW=0x01)
+        self.assertEqual(self.differences((232, 0, 8, 7, RED), (8, 0, 4, 7, GREEN)), [])
+        # The colour window prevents colour math there, which is off
+        self.r.update(W12SEL=0, TMW=0, WOBJSEL=0x20, CGWSEL=0x20)
+        self.assertEqual(self.differences(*flipped), [])
+
+    def test_mode_7_flipped_with_mosaic(self):
+        """A mosaic block shows column 255 less its first x, as the blocks start at the line's left."""
         self.vram = [0] * 0x8000
         self.mode_7_tile(2, 1, 1)  # columns 16 to 23
         self.mode_7_tile(30, 2, 2)  # 240 to 247
-        self.r["M7SEL"] = 0x01
-        self.assertEqual(self.differences((232, 0, 8, 7, RED), (8, 0, 8, 7, GREEN)), [])
-        self.r.update(W12SEL=0x02, WH0=20, WH1=29, TMW=0x01)
-        self.assertEqual(self.differences((0, 0, 4, 7, RED), (38, 0, 8, 7, GREEN)), [])
-        # The colour window splits the line too, where it prevents colour math: x 20 to 29 is then a
-        # run of its own, which shows columns 29 down to 20
-        self.r.update(W12SEL=0, TMW=0, WOBJSEL=0x20, CGWSEL=0x20)
-        self.assertEqual(
-            self.differences((0, 0, 4, 7, RED), (26, 0, 4, 7, RED), (38, 0, 8, 7, GREEN)), []
-        )
-        # The mosaic's blocks of 4 columns are mirrored as they are: x 8 to 11 shows column 247
-        self.r.update(WOBJSEL=0, CGWSEL=0, MOSAIC=0x31)
+        # Blocks of 4: x 8 and 12 show columns 247 and 243, x 232 and 236 columns 23 and 19
+        self.r.update(M7SEL=0x01, MOSAIC=0x31)
         self.assertEqual(self.differences((232, 0, 8, 8, RED), (8, 0, 8, 8, GREEN)), [])
+        # Blocks of 5, which don't divide the line's 256: x 10 and 15 show columns 245 and 240, x 235
+        # column 20. Each block's lines show its first one, so rows 0 to 4 show line 1, 5 to 9 line 6
+        self.r["MOSAIC"] = 0x41
+        self.assertEqual(self.differences((235, 0, 5, 10, RED), (10, 0, 10, 10, GREEN)), [])
 
     def test_large_tiles(self):
         """BG1's 16 x 16 tiles: map entry (1, 0) is tiles 2, 3, 18 and 19, lines 1 to 15. Tile 1 is

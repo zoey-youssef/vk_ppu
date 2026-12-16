@@ -26,7 +26,7 @@ A frame is three passes:
 Before them, an animated scene's `AnimateMemory` and `AnimateRegisters` put the game frame's memory
 and registers in place. Each line is drawn from its own row of `registers.bin`. The reference is
 Snes9x, whose pictures the scenes must match, and the PPU follows it where the two differ
-([Snes9x's colour math](#snes9xs-colour-math), [Mode 7's mirrored lines](#mode-7s-mirrored-lines)).
+([Snes9x's colour math](#snes9xs-colour-math)).
 
 ## Scenes
 
@@ -105,9 +105,9 @@ lines of a frame and no two frames have the same registers.
   pixel, planar, with mode 0's 32 colours for each background.
 - Mode 7: one background, of 128 x 128 tiles with a colour a pixel, rotated, scaled and sheared by a
   matrix (M7A to M7D) around a centre (M7X, M7Y: 13 bits, signed, like its scroll, M7HOFS and
-  M7VOFS). M7SEL flips the picture both ways, and says what shows outside the map: the map again,
-  nothing, or tile 0. All of it is per line, so a game can draw a floor in perspective, under a sky in
-  another mode.
+  M7VOFS). M7SEL flips the picture both ways, each line as a whole whatever the windows hide, and says
+  what shows outside the map: the map again, nothing, or tile 0. All of it is per line, so a game can
+  draw a floor in perspective, under a sky in another mode.
 - Tile maps of 32 or 64 by 32 or 64 entries (BGnSC), with each entry's flips, palette and priority,
   and 8 x 8 or 16 x 16 tiles (BGMODE's bits 4 to 7).
 - Each background's horizontal and vertical scroll, tile map and tiles' base, and the mode, all per
@@ -170,17 +170,6 @@ one's copy. Widened 5-bit levels are 8 or more apart, but near either end of the
 one off, in the sixth bit's direction, can still be within 4 of Snes9x's (its green 3 is 12, our level
 2 is 16), so the reference check can miss it. The exact comparison with `tools/dump/check-scene.py`'s
 redraw ([Tests](#tests)) catches it.
-
-## Mode 7's mirrored lines
-
-With M7SEL's horizontal flip the PPU mirrors the whole line. Snes9x draws a line in runs of columns
-that the windows leave alike (shown, clipped to black and given colour math, or not), and mirrors each
-run within itself. The renderer does the same (`mirrored` in `snes.zgal`), on the main and the sub
-screen apart, so a flipped Mode 7 line with a window matches Snes9x and not the hardware. Without
-windows the two are the same.
-
-It's a bug in Snes9x, which may be fixed in the harness's core later. The renderer and
-`tools/dump/check-scene.py` can then mirror the whole line, and this goes.
 
 ## Tests
 
