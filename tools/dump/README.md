@@ -8,9 +8,9 @@ the emulator's own picture of that frame.
 | --- | --- |
 | Genesis cartridges | the game harness's `gth dump` (below) |
 | PC Engine HuCards | `gth dump` (below) |
-| Sega CD | `genesis-savestate.rkt` and `gpgx-frame/gpgx-dump.sh` ([genesis.md](genesis.md)), until the harness dumps Sega CD frames |
+| Sega CD | `genesis-savestate.rkt` and `gpgx-frame/gpgx-dump.sh` ([genesis.md](genesis.md)), until ppu reads the harness's Sega CD dumps |
 | SNES cartridges | `gth dump` (below) |
-| PC Engine CD | `gth dump` (below), from a harness at commit 559f0fe or later; or `mesen-dump.lua`, a [Mesen 2](https://www.mesen.ca) script (below), for a frame to compare |
+| PC Engine CD | `gth dump` (below); or `mesen-dump.lua`, a [Mesen 2](https://www.mesen.ca) script (below), for a frame to compare |
 | NES | `gth dump`, once ppu renders NES frames (plan V5) |
 
 ## `gth dump` (Genesis, PC Engine and SNES)
@@ -63,11 +63,11 @@ it takes depends on the system:
 
 `tools/dump/test/harness-check.sh` checks it in CI ("Checking `gth dump`" below).
 
-[gth-dump]: https://github.com/zoey-youssef/game-transformer-harness/blob/4594161ccd7c773e7d585401a7e9648130c1b240/docs/dump.md
-[gth-genesis]: https://github.com/zoey-youssef/game-transformer-harness/blob/4594161ccd7c773e7d585401a7e9648130c1b240/docs/dump.md#genesis
-[gth-pce]: https://github.com/zoey-youssef/game-transformer-harness/blob/4594161ccd7c773e7d585401a7e9648130c1b240/docs/dump.md#pc-engine
-[gth-lines]: https://github.com/zoey-youssef/game-transformer-harness/blob/4594161ccd7c773e7d585401a7e9648130c1b240/docs/dump.md#mid-frame-changes
-[gth-snes]: https://github.com/zoey-youssef/game-transformer-harness/blob/4594161ccd7c773e7d585401a7e9648130c1b240/docs/dump.md#super-nintendo
+[gth-dump]: https://github.com/zoey-youssef/game-transformer-harness/blob/08321646315d4a54afbdbc4589bded9c6d3152c0/docs/dump.md
+[gth-genesis]: https://github.com/zoey-youssef/game-transformer-harness/blob/08321646315d4a54afbdbc4589bded9c6d3152c0/docs/dump.md#genesis
+[gth-pce]: https://github.com/zoey-youssef/game-transformer-harness/blob/08321646315d4a54afbdbc4589bded9c6d3152c0/docs/dump.md#pc-engine
+[gth-lines]: https://github.com/zoey-youssef/game-transformer-harness/blob/08321646315d4a54afbdbc4589bded9c6d3152c0/docs/dump.md#mid-frame-changes
+[gth-snes]: https://github.com/zoey-youssef/game-transformer-harness/blob/08321646315d4a54afbdbc4589bded9c6d3152c0/docs/dump.md#super-nintendo
 
 ### Importing a scene
 
@@ -148,12 +148,12 @@ scrolls, Mode 7 matrices, flips and what's outside the map, mosaic, sprites, win
 math and brightness. It exits with 1 and names the seeds if any pixel differs, and keeps one ROM and
 dump on disk at a time. Run it by hand after a change to the SNES redraw; CI doesn't.
 
-Seeds 0 to 999 all redraw exactly, on Snes9x f0e2f0d, which the harness pins from its commit f0d674e
-on. It needs that Snes9x or a newer one, so a newer harness than the one CI pins: the older one
-(a41e315) mirrored a flipped Mode 7 line in pieces where a window split it, or with a mosaic size that
-doesn't divide 256, so a few ROMs differ there. The scenes' dumps are from the older one, which draws
-them the same, as they flip nothing. A ROM sets its registers once, so this says nothing of registers
-that change from line to line, which the scenes do.
+Seeds 0 to 999 all redraw exactly, on Snes9x f0e2f0d, which the harness at the commit CI pins runs.
+It needs that Snes9x or a newer one: the one that harnesses before f0d674e pin (a41e315) mirrored a
+flipped Mode 7 line in pieces where a window split it, or with a mosaic size that doesn't divide 256,
+so a few ROMs differ there. The scenes' dumps are from the older one, which draws them the same, as
+they flip nothing. A ROM sets its registers once, so this says nothing of registers that change from
+line to line, which the scenes do.
 
 [Checking `gth dump`](#checking-gth-dump) says how to get GTH and GTH_DATA.
 

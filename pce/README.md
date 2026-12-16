@@ -3,7 +3,7 @@
 The PC Engine's (TurboGrafx-16's) video hardware, `pce/pce.zgal`, is a compute shader that draws a
 frame from the memories of its two chips: the VDC (HuC6270), which makes the picture from 64 KB of
 VRAM, and the VCE (HuC6260), which holds the 512 colours. They're loaded from dumps in the layout
-the game harness's [docs/dump.md](https://github.com/zoey-youssef/game-transformer-harness/blob/4594161ccd7c773e7d585401a7e9648130c1b240/docs/dump.md)
+the game harness's [docs/dump.md](https://github.com/zoey-youssef/game-transformer-harness/blob/08321646315d4a54afbdbc4589bded9c6d3152c0/docs/dump.md)
 defines.
 
 It takes two compute passes, neither with shared memory:

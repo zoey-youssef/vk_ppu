@@ -3,7 +3,7 @@
 The Super Nintendo's picture processing unit (PPU), `snes/snes.zgal`, is a compute shader that draws
 a frame from the PPU's memory: VRAM, CGRAM (colours), OAM (the sprite table) and the registers each
 line was drawn with, loaded from the game harness's dumps as they are (the harness's
-[docs/dump.md](https://github.com/zoey-youssef/game-transformer-harness/blob/4594161ccd7c773e7d585401a7e9648130c1b240/docs/dump.md#super-nintendo)
+[docs/dump.md](https://github.com/zoey-youssef/game-transformer-harness/blob/08321646315d4a54afbdbc4589bded9c6d3152c0/docs/dump.md#super-nintendo)
 defines the files).
 
 A frame is three passes:
