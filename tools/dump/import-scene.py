@@ -10,8 +10,8 @@ directory, and the scene is then:
     <system>/<SCENE_ID>/assets/    the video memory and registers, and info.txt
     tests/reference/<SCENE_ID>.png the dump's screenshot.png
 
-The system's directory is genesis/, pce/ or snes/. The repository is public, so info.txt names the
-recording by its file name, without its path.
+The system's directory is genesis/, pce/ (PC Engine CD too) or snes/. The repository is public, so
+info.txt names the recording by its file name, without its path.
 
 A dump with perLine=yes (formatVersion 2) also has the files that say what changed while the picture
 was drawn: the writes to each memory, the writes each line was drawn with, and on Genesis each
@@ -61,6 +61,9 @@ SYSTEMS = {
          "oam-writes.bin": "oamWrites", "line-writes.bin": LINES},
     ),
 }
+# A PC Engine CD game's dump is a PC Engine one in all but the console's name: the disc adds RAM and
+# sound, not video hardware
+SYSTEMS["PC Engine CD"] = SYSTEMS["PC Engine"]
 
 
 class Refused(Exception):

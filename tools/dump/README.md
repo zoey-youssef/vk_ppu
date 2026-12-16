@@ -10,10 +10,10 @@ the emulator's own picture of that frame.
 | PC Engine HuCards | `gth dump` (below) |
 | Sega CD | `genesis-savestate.rkt` and `gpgx-frame/gpgx-dump.sh` ([genesis.md](genesis.md)), until the harness dumps Sega CD frames |
 | SNES cartridges | `gth dump` (below) |
-| PC Engine CD | `mesen-dump.lua`, a [Mesen 2](https://www.mesen.ca) script (below) |
+| PC Engine CD | `gth dump` (below), from a harness at commit 559f0fe or later; or `mesen-dump.lua`, a [Mesen 2](https://www.mesen.ca) script (below), for a frame to compare |
 | NES | `gth dump`, once ppu renders NES frames (plan V5) |
 
-## `gth dump` (Genesis, PC Engine and SNES cartridges)
+## `gth dump` (Genesis, PC Engine and SNES)
 
 [game-transformer-harness](https://github.com/zoey-youssef/game-transformer-harness) runs
 libretro cores at pinned builds of its own forks, records play, and replays a recording
@@ -35,6 +35,9 @@ format changes; ppu reads versions 1 and 2. In short:
   flag these frames, but `check-scene.py` finds them ("Importing a scene" below).
 - PC Engine `registers.bin` has a row per screenshot row. `gth dump` sets pce_fast's framing to
   Mesen's (242 rows from VDC line 14), so rows line up with Mesen dumps.
+- A PC Engine CD game's dump has `console=PC Engine CD` and is otherwise a PC Engine one, with the same
+  files: the disc adds RAM and sound, not video hardware. `check-scene.py` and `import-scene.py` take
+  it, but `import-animation.py` doesn't yet.
 - SNES dumps come from Snes9x, which draws each line at dot 128 and rounds colour math its own way
   (the harness's ["Super Nintendo"][gth-snes]): a renderer that follows the PPU can be a level of
   31 off its screenshot in fades and halved subtractions. Its screenshot is 512 wide when a line of
@@ -117,10 +120,10 @@ emulator's picture of it.
    tools/dump/import-scene.py DUMP_DIR truxton_fortress
    ```
 
-   This writes `genesis/truxton_fortress/assets/` (`pce/` for the PC Engine, `snes/` for the SNES:
-   the memory files, a `perLine=yes` dump's per-line files, and `info.txt`) and
-   `tests/reference/truxton_fortress.png`. `info.txt` keeps the
-   recording's file name and frame, and drops its path.
+   This writes `genesis/truxton_fortress/assets/` (`pce/` for the PC Engine and PC Engine CD, `snes/`
+   for the SNES: the memory files, a `perLine=yes` dump's per-line files, and `info.txt`) and
+   `tests/reference/truxton_fortress.png`. `info.txt` keeps the recording's file name and frame, and
+   drops its path.
 5. Commit both. The system's `games.mk` lists a scene only once its renderer can draw it.
 
 Both scripts need only Python 3. `import-scene.py` doesn't run the check itself. It writes
@@ -238,7 +241,7 @@ Keep that folder in one subfolder per system, with BIOS files apart:
 | `pcecd/<game>/`, `segacd/<game>/` | one disc per folder: its `.cue` and every file the cue names, beside it under the names it gives |
 | `bios/` | the PC Engine System Card 3.0 (256 KB, see below) and the Sega CD BIOS for each disc region |
 
-## Mesen 2 (PC Engine CD, and SNES and PC Engine frames for comparison)
+## Mesen 2 (SNES, PC Engine and PC Engine CD frames for comparison)
 
 `mesen-dump.lua` works out the console from the loaded ROM. It needs Mesen 2.1 or later; it was
 written against 2.1.1. It must be allowed to write files: in the script window, turn on

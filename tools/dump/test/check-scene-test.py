@@ -405,6 +405,19 @@ class PCEngine(Frame):
         (self.dump / "line-writes.bin").write_bytes(bytes(242 * 8))
         self.assertEqual(len(tool.differences(self.dump)), 8 * 174)
 
+    def test_cd_console(self):
+        """A PC Engine CD dump, with and without the per-line files, is drawn as a PC Engine one."""
+        self.vram[0] = 64
+        for per_line in (False, True):
+            with self.subTest(per_line=per_line):
+                self.write([(0, 10, 8, 8, RED)])
+                if per_line:
+                    writes = {"palette-writes.bin": [], "vram-writes.bin": []}
+                    self.per_line(242, writes, lambda y: (0, 0, 0, 0))
+                info = self.dump / "info.txt"
+                info.write_text(info.read_text().replace("PC Engine", "PC Engine CD"))
+                self.assertEqual(tool.differences(self.dump), [])
+
     def test_changed_after_drawing(self):
         self.sprites((24, 32, 32, 0))
         self.assertEqual(self.differences((24, 42, 16, 16, RED)), [])

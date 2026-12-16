@@ -10,12 +10,12 @@ registers while the picture was drawn, it can't reproduce the picture, and no re
 it as a scene.
 
 It draws what plain frames use. Genesis: planes A and B, scrolled as a whole, per line or per
-cell, the window, and sprites with their per-line limits and masking. PC Engine: the background
-and sprites with the 16-per-line limit. SNES, as Snes9x draws it: backgrounds in modes 0, 1, 3
-and 7 (with mosaic and 16 x 16 tiles), sprites with their 32-sprite and 34-tile limits and
-priority rotation, the windows, and colour math with Snes9x's rounding, compared at 5 bits a
-channel. A dump whose registers turn on something else is refused by name, whatever its picture
-looks like: GENESIS_UNDRAWN, PCE_UNDRAWN and SNES_UNDRAWN list what is refused, and a SNES
+cell, the window, and sprites with their per-line limits and masking. PC Engine and PC Engine
+CD: the background and sprites with the 16-per-line limit. SNES, as Snes9x draws it: backgrounds
+in modes 0, 1, 3 and 7 (with mosaic and 16 x 16 tiles), sprites with their 32-sprite and 34-tile
+limits and priority rotation, the windows, and colour math with Snes9x's rounding, compared at 5
+bits a channel. A dump whose registers turn on something else is refused by name, whatever its
+picture looks like: GENESIS_UNDRAWN, PCE_UNDRAWN and SNES_UNDRAWN list what is refused, and a SNES
 picture 512 pixels wide (high resolution) is refused too.
 
 Exit status: 0 every pixel matches, 1 some differ, 2 the dump can't be checked (refused as above,
@@ -666,6 +666,9 @@ PER_LINE = {
     "PC Engine": ("line-writes.bin", "palette-writes.bin", "vram-writes.bin"),
     "SNES": ("line-writes.bin", "cgram-writes.bin", "vram-writes.bin", "oam-writes.bin"),
 }
+# A PC Engine CD game draws with the PC Engine's video chips, and its dump has the same files
+for by_console in (SYSTEMS, PER_LINE):
+    by_console["PC Engine CD"] = by_console["PC Engine"]
 
 
 def differences(dump):

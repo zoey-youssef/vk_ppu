@@ -88,11 +88,14 @@ class ImportScene(unittest.TestCase):
         self.assertEqual(sorted(self.root.rglob("*")), before, "a refusal wrote something")
 
     def test_layout(self):
-        systems = (("Genesis", "genesis"), ("PC Engine", "pce"), ("SNES", "snes"))
+        systems = (
+            ("Genesis", "genesis"), ("PC Engine", "pce"), ("PC Engine CD", "pce"), ("SNES", "snes")
+        )
         for (console, system), per_line in ((s, p) for s in systems for p in (False, True)):
             with self.subTest(console=console, per_line=per_line):
                 self.write(console, per_line)
-                scene = f"{system}game_boss{'_lines' if per_line else ''}"
+                name = console.replace(" ", "").lower()
+                scene = f"{name}_boss{'_lines' if per_line else ''}"
                 assets = self.imports(scene)
                 self.assertEqual(assets, self.root / system / scene / "assets")
                 info = self.info.replace("/Users/someone/inbox/", "")
@@ -156,7 +159,7 @@ class ImportScene(unittest.TestCase):
         self.refuses("isn't a PNG")
 
     def test_per_line_files(self):
-        for console in ("Genesis", "PC Engine", "SNES"):
+        for console in ("Genesis", "PC Engine", "PC Engine CD", "SNES"):
             with self.subTest(console):
                 self.write(console, per_line=True)
                 self.edit("vramWrites=3", "vramWrites=2")
