@@ -8,12 +8,12 @@ the emulator's own picture of that frame.
 | --- | --- |
 | Genesis cartridges | the game harness's `gth dump` (below) |
 | PC Engine HuCards | `gth dump` (below) |
-| Sega CD | `genesis-savestate.rkt` and `gpgx-frame/gpgx-dump.sh` ([genesis.md](genesis.md)), until ppu reads the harness's Sega CD dumps |
+| Sega CD | `gth dump` (below); or `genesis-savestate.rkt` and `gpgx-frame/gpgx-dump.sh` ([genesis.md](genesis.md)), from a savestate |
 | SNES cartridges | `gth dump` (below) |
 | PC Engine CD | `gth dump` (below); or `mesen-dump.lua`, a [Mesen 2](https://www.mesen.ca) script (below), for a frame to compare |
 | NES | `gth dump`, once ppu renders NES frames (plan V5) |
 
-## `gth dump` (Genesis, PC Engine and SNES)
+## `gth dump` (Genesis, Sega CD, PC Engine and SNES)
 
 [game-transformer-harness](https://github.com/zoey-youssef/game-transformer-harness) runs
 libretro cores at pinned builds of its own forks, records play, and replays a recording
@@ -21,7 +21,7 @@ deterministically. Its `gth dump` command replays a recording to a frame (or run
 power-on, for test ROMs) and writes the frame's video memory and registers, with
 `screenshot.png` (the core's own frame) and `info.txt`. Its [docs/dump.md][gth-dump] is the
 interface and defines the formats: the command line, every key of `info.txt`, and every file of
-a [Genesis][gth-genesis], a [PC Engine][gth-pce] and a [Super Nintendo][gth-snes] dump. `info.txt`'s `formatVersion` goes up when a
+a [Genesis][gth-genesis], a [Sega CD][gth-segacd], a [PC Engine][gth-pce] and a [Super Nintendo][gth-snes] dump. `info.txt`'s `formatVersion` goes up when a
 format changes; ppu reads versions 1 and 2. In short:
 
 - Our core forks log what changes while the picture is drawn, so their dumps are `perLine=yes`
@@ -38,6 +38,10 @@ format changes; ppu reads versions 1 and 2. In short:
 - A PC Engine CD game's dump has `console=PC Engine CD` and is otherwise a PC Engine one, with the same
   files: the disc adds RAM and sound, not video hardware. `check-scene.py`, `import-scene.py` and
   `import-animation.py` take it as one.
+- A Sega CD game's dump has `console=Sega CD` and is otherwise a Genesis one, with two more files:
+  `wordram.bin` and `asic.bin`, the memory and registers of the CD unit's graphics chip. What that chip
+  draws is in VRAM by the time it's shown, so the picture needs neither. `import-scene.py` leaves them
+  out, as word RAM can hold parts of the disc or the BIOS.
 - SNES dumps come from Snes9x, which draws each line at dot 128 and rounds colour math its own way
   (the harness's ["Super Nintendo"][gth-snes]): a renderer that follows the PPU can be a level of
   31 off its screenshot in fades and halved subtractions. Its screenshot is 512 wide when a line of
@@ -47,17 +51,19 @@ format changes; ppu reads versions 1 and 2. In short:
 
 The Genesis and PC Engine renderers draw a scene's own frame from its memory files and register rows
 only, so what it writes to memory while it is drawn must not show in its picture (best if its
-`*-writes.bin` files are empty). The frames after it, in a Genesis scene's animation, may write VRAM.
-SNES scenes may have colour writes, which the SNES renderer replays line by line, as `dkc_jungle`'s
-HDMA colour gradient needs, but no VRAM or OAM writes yet ([snes/README.md](../../snes/README.md)).
+`*-writes.bin` files are empty). The frames after it, in a Genesis or Sega CD scene's animation, may
+write VRAM. SNES scenes may have colour writes, which the SNES renderer replays line by line, as
+`dkc_jungle`'s HDMA colour gradient needs, but no VRAM or OAM writes yet
+([snes/README.md](../../snes/README.md)).
 
 `import-animation.py` makes a scene's animation from dumps of its frame and the ones after it. What
 it takes depends on the system:
 
-- Genesis: from `perLine=yes` dumps it holds the memory as each picture started and the VRAM written
-  while it was drawn (`vram-writes.bin`). It refuses writes to the sprite table, colours or vertical
-  scrolls while it was drawn, and a line whose registers aren't those of `registers.bin`. It takes
-  `perLine=no` dumps too, which hold the memory as each frame ended.
+- Genesis and Sega CD: from `perLine=yes` dumps it holds the memory as each picture started and the
+  VRAM written while it was drawn (`vram-writes.bin`). It refuses writes to the sprite table, colours
+  or vertical scrolls while it was drawn, and a line whose registers aren't those of `registers.bin`,
+  but for the ones that only run DMA. It takes `perLine=no` dumps too, which hold the memory as each
+  frame ended.
 - PC Engine and PC Engine CD: it holds each line's registers, but one memory a frame. It takes
   `perLine=no` dumps, and `perLine=yes` ones only when what was written while the picture was drawn
   doesn't show in it: it redraws the picture without those writes, and refuses the dump if it differs.
@@ -69,6 +75,7 @@ it takes depends on the system:
 
 [gth-dump]: https://github.com/zoey-youssef/game-transformer-harness/blob/08321646315d4a54afbdbc4589bded9c6d3152c0/docs/dump.md
 [gth-genesis]: https://github.com/zoey-youssef/game-transformer-harness/blob/08321646315d4a54afbdbc4589bded9c6d3152c0/docs/dump.md#genesis
+[gth-segacd]: https://github.com/zoey-youssef/game-transformer-harness/blob/08321646315d4a54afbdbc4589bded9c6d3152c0/docs/dump.md#sega-cd
 [gth-pce]: https://github.com/zoey-youssef/game-transformer-harness/blob/08321646315d4a54afbdbc4589bded9c6d3152c0/docs/dump.md#pc-engine
 [gth-lines]: https://github.com/zoey-youssef/game-transformer-harness/blob/08321646315d4a54afbdbc4589bded9c6d3152c0/docs/dump.md#mid-frame-changes
 [gth-snes]: https://github.com/zoey-youssef/game-transformer-harness/blob/08321646315d4a54afbdbc4589bded9c6d3152c0/docs/dump.md#super-nintendo
@@ -124,10 +131,10 @@ emulator's picture of it.
    tools/dump/import-scene.py DUMP_DIR truxton_fortress
    ```
 
-   This writes `genesis/truxton_fortress/assets/` (`pce/` for the PC Engine, `pcecd/` for the PC Engine
-   CD, `snes/` for the SNES: the memory files, a `perLine=yes` dump's per-line files, and `info.txt`)
-   and `tests/reference/truxton_fortress.png`. `info.txt` keeps the recording's file name and frame,
-   and drops its path.
+   This writes `genesis/truxton_fortress/assets/` (`segacd/` for the Sega CD, `pce/` for the PC Engine,
+   `pcecd/` for the PC Engine CD, `snes/` for the SNES: the memory files, a `perLine=yes` dump's
+   per-line files, and `info.txt`) and `tests/reference/truxton_fortress.png`. `info.txt` keeps the
+   recording's file name and frame, and drops its path.
 5. Commit both. The system's `games.mk` lists a scene only once its renderer can draw it.
 
 Both scripts need only Python 3. `import-scene.py` doesn't run the check itself. It writes

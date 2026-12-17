@@ -233,8 +233,8 @@ class ImportGenesis(Case):
         for old, new, reason in (
             ("formatVersion=1", "formatVersion=3", "formatVersion isn't 1 or 2"),
             ("width=256", "width=256\nwarning=something", "has warnings"),
-            ("console=Genesis", "console=PC Engine", "not a Genesis dump"),
-            ("frame=101", "frame=107", "not a Genesis dump of frame 101"),
+            (f"console={self.console}", "console=PC Engine", f"not a {self.console} dump"),
+            ("frame=101", "frame=107", f"not a {self.console} dump of frame 101"),
             ("game-1", "game-2", "not from the scene's recording"),
             ("pin=0", "pin=1", "its pin isn't the scene's"),
         ):
@@ -345,6 +345,19 @@ class ImportGenesis(Case):
         rows[100 * 64 + 7 * 2] = 3
         (self.dumps / str(FIRST + 1) / "line-registers.bin").write_bytes(rows)
         self.refuses("the registers change while the picture is drawn")
+        # Register 1's bit next to the one that turns DMA on
+        rows[100 * 64 + 7 * 2], rows[100 * 64 + 1 * 2] = 0, 0x44 ^ 0x20
+        (self.dumps / str(FIRST + 1) / "line-registers.bin").write_bytes(rows)
+        self.refuses("the registers change while the picture is drawn")
+
+    def test_takes_dma_while_the_picture_is_drawn(self):
+        """Only the registers that run it change: DMA on, its length and its source."""
+        dumps = self.per_line([memory(), memory()])
+        rows = bytearray(dumps[1]["line-registers.bin"])
+        rows[100 * 64 + 1 * 2] |= 0x10
+        rows[100 * 64 + 19 * 2 : 100 * 64 + 24 * 2] = words(1, 2, 3, 4, 5)
+        (self.dumps / str(FIRST + 1) / "line-registers.bin").write_bytes(rows)
+        self.assertEqual(self.imports()[2:], (2, []))
 
     def test_reads_the_version_that_scenes_do(self):
         self.write([memory(), memory()])
@@ -375,6 +388,18 @@ class ImportGenesis(Case):
         with self.assertRaisesRegex(ValueError, "exists"):
             self.imports()
         self.assertEqual({path: path.read_bytes() for path in self.out.iterdir()}, before)
+
+
+class ImportSegaCd(ImportGenesis):
+    """A Sega CD scene, whose dumps are a Genesis one's and two files that nothing here reads."""
+
+    console, directory = "Sega CD", "segacd"
+
+    def write(self, frames, pictures=None):
+        super().write(frames, pictures)
+        for i in range(len(frames)):
+            (self.dumps / str(FIRST + i) / "wordram.bin").write_bytes(bytes(262144))
+            (self.dumps / str(FIRST + i) / "asic.bin").write_bytes(bytes(56))
 
 
 class ImportPcEngine(Case):

@@ -10,8 +10,10 @@ directory, and the scene is then:
     <system>/<SCENE_ID>/assets/    the video memory and registers, and info.txt
     tests/reference/<SCENE_ID>.png the dump's screenshot.png
 
-The system's directory is genesis/, pce/, pcecd/ or snes/. The repository is public, so info.txt names
-the recording by its file name, without its path.
+The system's directory is genesis/, segacd/, pce/, pcecd/ or snes/. The repository is public, so
+info.txt names the recording by its file name, without its path, and a Sega CD dump's wordram.bin and
+asic.bin aren't imported: they are the CD unit's memory, which can hold parts of the disc or the BIOS,
+and the picture is drawn without them.
 
 A dump with perLine=yes (formatVersion 2) also has the files that say what changed while the picture
 was drawn: the writes to each memory, the writes each line was drawn with, and on Genesis each
@@ -63,6 +65,10 @@ SYSTEMS = {
 }
 # A PC Engine CD game's dump has a PC Engine one's files: the disc adds RAM and sound, not video hardware
 SYSTEMS["PC Engine CD"] = ("pcecd", *SYSTEMS["PC Engine"][1:])
+# A Sega CD game's has a Genesis one's, and the files of LEFT_OUT
+SYSTEMS["Sega CD"] = ("segacd", *SYSTEMS["Genesis"][1:])
+# The files that a dump must have but a scene must not, and their sizes
+LEFT_OUT = {"Sega CD": {"wordram.bin": 262144, "asic.bin": 56}}
 
 
 class Refused(Exception):
@@ -136,9 +142,10 @@ def import_scene(dump, scene, root=ROOT):
     number(info, "frame")
     size = (number(info, "width"), number(info, "height"))
     sizes = file_sizes(info)
+    left_out = LEFT_OUT.get(info["console"], {})
 
     names = {path.name for path in dump.iterdir()}
-    expected = {*sizes, "screenshot.png", "info.txt"}
+    expected = {*sizes, *left_out, "screenshot.png", "info.txt"}
     if names != expected:
         raise Refused(
             f"expected the files {', '.join(sorted(expected))};"
@@ -149,6 +156,9 @@ def import_scene(dump, scene, root=ROOT):
     for name, length in sizes.items():
         if len(files[name]) != length:
             raise Refused(f"{name} is {len(files[name])} bytes, not {length}")
+    for name, length in left_out.items():
+        if (dump / name).stat().st_size != length:
+            raise Refused(f"{name} is {(dump / name).stat().st_size} bytes, not {length}")
     screenshot = (dump / "screenshot.png").read_bytes()
     if png_size(screenshot) != size:
         raise Refused(f"screenshot.png is {png_size(screenshot)}, info.txt says {size}")

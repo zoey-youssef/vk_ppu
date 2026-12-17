@@ -98,7 +98,8 @@ tools/animation/import-animation.py musha_floor DUMPS_DIR
 The game harness's cores now dump `perLine=yes` frames, which say what was written while the picture
 was drawn, so nothing is undone ([tools/dump/README.md](../tools/dump/README.md), "`gth dump`"). The
 import takes up to 256 words of VRAM a frame, which `changes.bin` holds. It refuses a frame that writes
-the sprite table, colours or vertical scrolls while its picture is drawn, or changes a register.
+the sprite table, colours or vertical scrolls while its picture is drawn, or changes a register, but for
+the ones that only run DMA.
 
 The files grow with the number of frames: 120 of Truxton take 50 to 115 KB, the 660 of
 `musha_floor` 285 KB, and the 360 of `gleylancer_asteroids`, with a scroll for every line, 268 KB.

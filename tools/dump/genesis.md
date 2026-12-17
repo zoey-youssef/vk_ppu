@@ -1,12 +1,12 @@
 # Genesis (Mega Drive) and Sega CD dumps
 
-**Cartridges are dumped with the game harness's `gth dump`**
+**Cartridges and Sega CD games are dumped with the game harness's `gth dump`**
 ([game-transformer-harness](https://github.com/zoey-youssef/game-transformer-harness),
 [docs/dump.md][gth-dump]): it replays a recording to a frame on the harness's pinned Genesis Plus
 GX fork (or runs a ROM from power-on) and writes the output files below with the frame's
 screenshot. See
-[README.md](README.md) for which tool dumps which system. The tools on this page stay for the
-Sega CD until ppu reads the harness's dumps of it, and for Genesis Plus GX states.
+[README.md](README.md) for which tool dumps which system. The tools on this page are for Genesis Plus
+GX states.
 
 [gth-dump]: https://github.com/zoey-youssef/game-transformer-harness/blob/08321646315d4a54afbdbc4589bded9c6d3152c0/docs/dump.md
 [gth-genesis]: https://github.com/zoey-youssef/game-transformer-harness/blob/08321646315d4a54afbdbc4589bded9c6d3152c0/docs/dump.md#genesis
@@ -60,8 +60,8 @@ committed anywhere else is silently left out.
 
 ## Taking a savestate
 
-For a cartridge, don't: record the game in the harness and dump the frame with `gth dump`
-(above). A savestate is for the Sega CD, or for a Genesis Plus GX state you already have. GST
+For a game, don't: record it in the harness and dump the frame with `gth dump` (above). A savestate
+is for a Genesis Plus GX state you already have. GST
 states (Gens, Kega Fusion, Genecyst, BlastEm) aren't read any more: the tool refuses them and
 says to use `gth dump`.
 

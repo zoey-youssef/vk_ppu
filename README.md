@@ -23,13 +23,13 @@ and the game's clock (`gameFrameDue`, `clockAfterFrame`).
 
 The games' memory dumps, taken from an emulator, are in `<game>/assets` (each system's README lists its files). Each system lists its games in `<system>/games.mk` (`GAMES += ...`), which the Makefile includes, and a new game's dumps in `<game>/assets` are committed like these (`.gitignore` ignores other `.bin` files). Building needs what zgal does (the Vulkan SDK, `glslc`, GLFW, GLM and Racket 8). The tools that take new dumps are in [`tools/dump`](tools/dump/README.md).
 
-Genesis, PC Engine, PC Engine CD and SNES scenes, one frame each from the game harness, go in
-`<system>/<scene>/assets` (`genesis/`, `pce/`, `pcecd/`, `snes/`), with the emulator's picture in
-`tests/reference/<scene>.png`: [Importing a scene](tools/dump/README.md#importing-a-scene). The
-scene's program goes beside its `assets`, as `<system>/<scene>/<scene>.zgal`, and `<system>/games.mk`
-lists the scene's name. They are animated from the frames after theirs: Animation, for the
-[Genesis](genesis/README.md#animation), the [PC Engine and PC Engine CD](pce/README.md#animation) and
-the [SNES](snes/README.md#animation).
+Genesis, Sega CD, PC Engine, PC Engine CD and SNES scenes, one frame each from the game harness, go
+in `<system>/<scene>/assets` (`genesis/`, `segacd/`, `pce/`, `pcecd/`, `snes/`), with the emulator's
+picture in `tests/reference/<scene>.png`:
+[Importing a scene](tools/dump/README.md#importing-a-scene). The scene's program goes beside its
+`assets`, as `<system>/<scene>/<scene>.zgal`, and `<system>/games.mk` lists the scene's name. They are
+animated from the frames after theirs: Animation, for the [Genesis](genesis/README.md#animation), the
+[PC Engine and PC Engine CD](pce/README.md#animation) and the [SNES](snes/README.md#animation).
 
     make                       # builds every game, as build/<game>/<game>
     build/smb3/smb3            # in a window (--help for the options)

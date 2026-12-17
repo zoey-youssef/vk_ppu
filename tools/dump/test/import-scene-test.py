@@ -43,7 +43,7 @@ class ImportScene(unittest.TestCase):
         perLine=yes dump of formatVersion 2, with 3 writes to each memory."""
         for path in self.dump.iterdir():
             path.unlink()
-        if console == "Genesis":
+        if console in ("Genesis", "Sega CD"):
             sizes = {"vram.bin": 65536, "cram.bin": 128, "vsram.bin": 80, "registers.bin": 24}
             width, height, extra = 320, 224, ""
             if per_line:
@@ -66,6 +66,9 @@ class ImportScene(unittest.TestCase):
         self.files = {name: bytes([i + 1]) * size for i, (name, size) in enumerate(sizes.items())}
         for name, data in self.files.items():
             (self.dump / name).write_bytes(data)
+        if console == "Sega CD":  # The CD unit's memory, which isn't imported
+            (self.dump / "wordram.bin").write_bytes(b"\xFE" * 262144)
+            (self.dump / "asic.bin").write_bytes(b"\xFF" * 56)
         self.png = b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sII", 13, b"IHDR", width, height) + b"pixels"
         (self.dump / "screenshot.png").write_bytes(self.png)
         self.info = INFO.format(console=console, width=width, height=height, extra=extra)
@@ -89,7 +92,8 @@ class ImportScene(unittest.TestCase):
 
     def test_layout(self):
         systems = (
-            ("Genesis", "genesis"), ("PC Engine", "pce"), ("PC Engine CD", "pcecd"), ("SNES", "snes")
+            ("Genesis", "genesis"), ("Sega CD", "segacd"), ("PC Engine", "pce"),
+            ("PC Engine CD", "pcecd"), ("SNES", "snes"),
         )
         for (console, system), per_line in ((s, p) for s in systems for p in (False, True)):
             with self.subTest(console=console, per_line=per_line):
@@ -132,7 +136,7 @@ class ImportScene(unittest.TestCase):
     def test_info(self):
         self.write()
         for old, new, reason in (
-            ("=Genesis", "=Sega CD", "console 'Sega CD'"),
+            ("=Genesis", "=Game Boy", "console 'Game Boy'"),
             ("recording=", "rom=", "no recording"),
             ("pin=0123456789abcdef0123456789abcdef01234567", "pin=unpinned", "pinned"),
             ("frame=1234", "frame=", "frame isn't a number"),
@@ -158,8 +162,20 @@ class ImportScene(unittest.TestCase):
         (self.dump / "screenshot.png").write_bytes(b"GIF89a")
         self.refuses("isn't a PNG")
 
+    def test_sega_cd_memory(self):
+        """The dump must have the CD unit's files, though they are left out of the scene."""
+        self.write("Sega CD")
+        (self.dump / "asic.bin").write_bytes(bytes(54))
+        self.refuses("asic.bin is 54 bytes, not 56")
+        (self.dump / "wordram.bin").unlink()
+        self.refuses("missing: wordram.bin")
+        # And a cartridge's dump has none
+        self.write()
+        (self.dump / "asic.bin").write_bytes(bytes(56))
+        self.refuses("unknown: asic.bin")
+
     def test_per_line_files(self):
-        for console in ("Genesis", "PC Engine", "PC Engine CD", "SNES"):
+        for console in ("Genesis", "Sega CD", "PC Engine", "PC Engine CD", "SNES"):
             with self.subTest(console):
                 self.write(console, per_line=True)
                 self.edit("vramWrites=3", "vramWrites=2")

@@ -8,14 +8,14 @@ each frame, named by the recording's frame number: the scene's own frame, then t
 without a gap. Writes <system>/<SCENE>/assets/animation/, which holds only what changes, in the
 layout that the system's README.md ("Animation") describes.
 
-A perLine=yes dump says what each line was drawn with. On Genesis the game may then write VRAM while
-the picture is drawn, which the animation holds line by line, but not the sprite table, colours,
-vertical scrolls or registers. On SNES, whose dumps must be perLine=yes, the registers may change from
-line to line, and the game may write colours while the picture is drawn (an HDMA gradient): the
-animation holds both, and VRAM or OAM writes are refused. On PC Engine and PC Engine CD the registers
-may change from line to line too. The game may write memory while the picture is drawn only where that
-doesn't show in it, as when it writes the copy of the sprite table that the chip takes afterwards: the
-animation holds the memory as the picture started.
+A perLine=yes dump says what each line was drawn with. On Genesis and Sega CD the game may then write
+VRAM while the picture is drawn, which the animation holds line by line, but not the sprite table,
+colours, vertical scrolls or registers, except those that only run DMA. On SNES, whose dumps must be
+perLine=yes, the registers may change from line to line, and the game may write colours while the
+picture is drawn (an HDMA gradient): the animation holds both, and VRAM or OAM writes are refused. On
+PC Engine and PC Engine CD the registers may change from line to line too. The game may write memory
+while the picture is drawn only where that doesn't show in it, as when it writes the copy of the sprite
+table that the chip takes afterwards: the animation holds the memory as the picture started.
 
 A perLine=no dump holds the memory as it was at its frame's end, but the game may have written some
 while the picture was drawn. What the picture was drawn with is then partly the frame before's. So
@@ -85,6 +85,12 @@ class Genesis(System):
     # Registers 19 to 23 only start DMA, and the picture doesn't depend on them
     picture_registers = range(19)
     draw = staticmethod(check_scene.genesis)
+
+    @classmethod
+    def drawn_with(cls, registers):
+        """The registers that a line's picture depends on: not 19 to 23, nor register 1's bit 4, which
+        turns DMA on."""
+        return registers[0], registers[1] & ~0x10, *registers[2 : cls.picture_registers.stop]
 
     @staticmethod
     def memory(files):
@@ -267,7 +273,13 @@ class Snes(System):
 
 # By info.txt's console, as in import-scene.py, which has the dumps' format: the version it reads,
 # and each system's directory and files
-SYSTEMS = {"Genesis": Genesis, "PC Engine": PcEngine, "PC Engine CD": PcEngine, "SNES": Snes}
+SYSTEMS = {
+    "Genesis": Genesis,
+    "Sega CD": Genesis,
+    "PC Engine": PcEngine,
+    "PC Engine CD": PcEngine,
+    "SNES": Snes,
+}
 
 
 def read_frame(directory, number, console):
@@ -300,7 +312,8 @@ def read_frame(directory, number, console):
     if "line-registers.bin" in files:
         rows = files.pop("line-registers.bin")
         width = import_scene.number(keys, "rowBytes")
-        if any(rows[at : at + 48 : 2] != files["registers.bin"] for at in range(0, len(rows), width)):
+        frame = system.drawn_with(files["registers.bin"])
+        if any(system.drawn_with(rows[at : at + 48 : 2]) != frame for at in range(0, len(rows), width)):
             raise ValueError(f"{directory}: the registers change while the picture is drawn (perLine=yes),"
                              " which the animation doesn't hold yet")
     kept = (*import_scene.SYSTEMS[console][1], *system.per_line)
