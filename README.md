@@ -1,19 +1,21 @@
 # Vulkan PPU
 
-Implementation of retro picture processing units (the NES, the Genesis, and the PC Engine with its CD games) implemented as Vulkan compute pipelines.
+Implementation of retro picture processing units (the NES, the Genesis and the PC Engine, both with their CD games, and the SNES) implemented as Vulkan compute pipelines.
 
 Everything is written in ZGAL, the shader and render graph language of [zgal](https://github.com/zoey-youssef/zgal), my Vulkan library (a submodule in `external/zgal`): each system's PPU and each game's program (`<game>/<game>.zgal`, or `<system>/<scene>/<scene>.zgal`), whose C++ and shaders the build generates. There's no C++ of its own.
 
 # Systems
 
-Each system's PPU is its own (`<system>/<system>.zgal`, except the PC Engine CD's), with a README of
-how it works and what it supports. They import what they share from `common/ppu.zgal`: showing the
-picture on the screen (`Show`), storing a colour into the picture (`pictureColor`, `rgb565Color`)
-and the game's clock (`gameFrameDue`, `clockAfterFrame`).
+Each system's PPU is its own (`<system>/<system>.zgal`), with a README of how it works and what it
+supports. The CD systems have none: the Genesis's and the PC Engine's draw their scenes. The PPUs import
+what they share from `common/ppu.zgal`: showing the picture on the screen (`Show`), storing a colour
+into the picture (`pictureColor`, `rgb565Color`) and the game's clock (`gameFrameDue`,
+`clockAfterFrame`).
 
 - [NES](nes/README.md): `smb3`, `batman`
 - [Genesis](genesis/README.md): `musha_floor`, `gleylancer_asteroids`, `truxton_fortress`,
   `truxton_base`, `truxton_lightning`
+- [Sega CD](segacd/README.md), drawn by the Genesis's PPU: `roboaleste_river`
 - [PC Engine](pce/README.md): `gunhed_fortress`, `gunhed_towers`, `gunhed_boss`
 - [PC Engine CD](pcecd/README.md), drawn by the PC Engine's PPU: `windsofthunder_army`,
   `windsofthunder_serpent`
@@ -28,7 +30,8 @@ in `<system>/<scene>/assets` (`genesis/`, `segacd/`, `pce/`, `pcecd/`, `snes/`),
 picture in `tests/reference/<scene>.png`:
 [Importing a scene](tools/dump/README.md#importing-a-scene). The scene's program goes beside its
 `assets`, as `<system>/<scene>/<scene>.zgal`, and `<system>/games.mk` lists the scene's name. They are
-animated from the frames after theirs: Animation, for the [Genesis](genesis/README.md#animation), the
+animated from the frames after theirs: Animation, for the
+[Genesis and Sega CD](genesis/README.md#animation), the
 [PC Engine and PC Engine CD](pce/README.md#animation) and the [SNES](snes/README.md#animation).
 
     make                       # builds every game, as build/<game>/<game>

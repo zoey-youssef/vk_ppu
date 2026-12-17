@@ -1,0 +1,15 @@
+;; Robo Aleste: hovercraft that the Sega CD's graphics chip shrinks as they come down over a river, from
+;; the harness's dumps of 257 frames in a row (assets/animation/info.txt names the recording and the
+;; frames).
+;;
+;;     roboaleste_river                                            in a window
+;;     roboaleste_river --capture-frames 1,120,200 --capture DIR   those frames headless, as
+;;                                                                 DIR/<frame>.png
+
+(import "../../genesis/scene.zgal")
+
+(main GenesisScene
+  (about "Robo Aleste's river on a Genesis VDP written as a compute shader")
+  (window "roboaleste_river" 320 224)
+  (timestep #:max 1/30 #:fixed 1/60)
+  (capture captured))

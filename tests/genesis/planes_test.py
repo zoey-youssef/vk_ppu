@@ -24,7 +24,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import scene_cases
 from scene_cases import check_scene
 
-SCENES = sorted(path.parent.name for path in Path("genesis").glob("*/assets"))
+# The Sega CD's too, which the Genesis's VDP draws
+SCENES = [path for system in ("genesis", "segacd") for path in sorted(Path(system).glob("*/assets"))]
 NAMES = ("vram.bin", "cram.bin", "vsram.bin", "registers.bin")
 HSCROLL, SPRITES = 0xC000, 0xFC00  # The random cases' tables
 
@@ -61,8 +62,8 @@ class Case:
         return check_scene.genesis(files, self.width, self.height)
 
 
-def scene(name):
-    return Case({file: (Path("genesis") / name / "assets" / file).read_bytes() for file in NAMES})
+def scene(assets):
+    return Case({file: (assets / file).read_bytes() for file in NAMES})
 
 
 def random_case(seed, h40=True, tall=False, size=0x01, scroll=0, window_x=0, window_y=0):
@@ -177,8 +178,8 @@ def cases():
     def drawn(name, case):
         return name, case, case.draw()
 
-    for name in SCENES:
-        yield drawn(f"{name} without sprites", scene(name).without_sprites())
+    for assets in SCENES:
+        yield drawn(f"{assets.parent.name} without sprites", scene(assets).without_sprites())
     yield drawn("scroll by screen", random_case(1))
     yield drawn("scroll by cell", random_case(2, scroll=2))
     yield drawn("scroll by line", random_case(3, scroll=3))

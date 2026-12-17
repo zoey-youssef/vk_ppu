@@ -9,10 +9,11 @@ first cases are made-up animations: frames of random memory and scrolls, with wr
 the picture. tools/animation/import-animation.py packs them, the genesis_planes program draws them, and
 each must match every pixel of tools/dump/check-scene.py's redraw of the frame that was packed.
 
-Then each scene's program draws game frames that the screenshot tests don't capture, with validation. They
-include the last frame, the ones after it, when the animation starts again, and every frame with VRAM
-writes while its picture is drawn. Each must match every pixel of the redraw from the memory, registers
-and writes that assets/animation holds for it, which this file puts together apart from the shader.
+Then each scene's program, the Sega CD's too, draws game frames that the screenshot tests don't capture,
+with validation. They include the last frame, the ones after it, when the animation starts again, and
+frames with VRAM writes while their picture is drawn, up to MOST_WITH_WRITES of them. Each must match
+every pixel of the redraw from the memory, registers and writes that assets/animation holds for it, which
+this file puts together apart from the shader.
 
 Exits 1 if a frame fails.
 """
@@ -35,6 +36,7 @@ spec.loader.exec_module(import_animation)
 
 WIDTH, HEIGHT = 320, 224
 NAMES = ("vram.bin", "cram.bin", "vsram.bin", "registers.bin")
+MOST_WITH_WRITES = 24  # Of a scene: a game may write in every frame
 
 
 class Frame:
@@ -140,7 +142,11 @@ def frame_files(assets, index):
 
 
 def frames_with_writes(assets):
-    return [i for i, (_, first, end) in enumerate(animation_frames(assets), 1) if end > first]
+    """Those that write VRAM while they are drawn, or MOST_WITH_WRITES spread evenly among them."""
+    frames = [i for i, (_, first, end) in enumerate(animation_frames(assets), 1) if end > first]
+    if len(frames) <= MOST_WITH_WRITES:
+        return frames
+    return [frames[i * len(frames) // MOST_WITH_WRITES] for i in range(MOST_WITH_WRITES)]
 
 
 def draw(files):
@@ -151,7 +157,10 @@ if __name__ == "__main__":
     if len(sys.argv) != 3 or sys.argv[2] not in ("native", "web"):
         sys.exit(__doc__)
     made_up = scene_cases.run("Genesis animation", "genesis_planes", made_up_cases, options, *sys.argv[1:])
-    scenes = scene_cases.run_animation(
-        "genesis", frame_files, draw, WIDTH, HEIGHT, *sys.argv[1:], more_frames=frames_with_writes
-    )
-    sys.exit(made_up or scenes)
+    scenes = [
+        scene_cases.run_animation(
+            system, frame_files, draw, WIDTH, HEIGHT, *sys.argv[1:], more_frames=frames_with_writes
+        )
+        for system in ("genesis", "segacd")
+    ]
+    sys.exit(made_up or max(scenes))

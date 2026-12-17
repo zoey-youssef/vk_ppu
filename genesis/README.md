@@ -137,7 +137,8 @@ The files grow with the number of frames: 120 of Truxton take 50 to 115 KB, the 
 
 ## Tests
 
-`make test` and `make test-web` check the renderer in three ways, all exact:
+`make test` and `make test-web` check the renderer in three ways, all exact, on the
+[Sega CD's scenes](../segacd/README.md) too, which it also draws:
 
 - Each scene's frame 1 against the emulator's picture, every pixel.
 - `tests/genesis/planes_test.py` draws the scenes without their sprites, and random memory under
@@ -150,7 +151,7 @@ The files grow with the number of frames: 120 of Truxton take 50 to 115 KB, the 
   received pictures are in `build/screenshots/genesis_planes` (`build/screenshots-web` for the web).
 - `tests/genesis/animation_test.py` draws made-up animations of random memory, whose frames differ in
   colours, scrolls and registers and write all over VRAM while they are drawn, then frames of each
-  scene's animation: some after it starts again, and all that write VRAM while they are drawn. It
+  scene's animation: some after it starts again, and up to 24 that write VRAM while they are drawn. It
   compares each with the same redraw of the memory and writes that `assets/animation` holds for it.
 
 `make test-tools` tests `import-animation.py` on made-up dumps.
