@@ -1,10 +1,10 @@
-;; The app that Gunhed's scenes' programs run: the dumps in the scene's assets, animated over the
+;; The app that the PC Engine scenes' programs run: the dump in the scene's assets, animated over the
 ;; game frames of its assets/animation, then again from the first.
 
 (import "pce.zgal")
 
 ;; The game's clock: a game frame every 60th of a second. Game frame 1 is the scene's own.
-(app Gunhed
+(app PceScene
   (state
    (gameFrame uint 0)
    (clock float 0.0))

@@ -4,9 +4,9 @@
 ;;     gunhed_fortress                                        in a window
 ;;     gunhed_fortress --capture-frames 1,2,60 --capture DIR  those frames headless, as DIR/<frame>.png
 
-(import "../gunhed.zgal")
+(import "../scene.zgal")
 
-(main Gunhed
+(main PceScene
   (about "Gunhed's fortress on a PC Engine VDC written as a compute shader")
   (window "gunhed_fortress" 256 242)
   (timestep #:max 1/30 #:fixed 1/60)

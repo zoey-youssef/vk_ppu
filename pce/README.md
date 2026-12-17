@@ -23,8 +23,8 @@ Its colours are already sRGB, so they're stored in the picture as they are.
 ## Scenes
 
 Listed in `pce/games.mk`. A scene is a frame of a game, whose dump is in `pce/<scene>/assets`, and the
-119 frames after it, in `assets/animation`. Its program, `pce/<scene>/<scene>.zgal`, runs the `Gunhed`
-app of `pce/gunhed.zgal`: `PceGraph` at the picture's width, and the game's clock. After the last frame
+119 frames after it, in `assets/animation`. Its program, `pce/<scene>/<scene>.zgal`, runs the `PceScene`
+app of `pce/scene.zgal`: `PceGraph` at the picture's width, and the game's clock. After the last frame
 it starts again from the first, with a visible jump.
 
 - `gunhed_fortress`, `gunhed_towers`: Gunhed's levels, whose scenery is the background.

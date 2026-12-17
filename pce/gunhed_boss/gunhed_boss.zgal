@@ -4,9 +4,9 @@
 ;;     gunhed_boss                                            in a window
 ;;     gunhed_boss --capture-frames 1,2,60 --capture DIR      those frames headless, as DIR/<frame>.png
 
-(import "../gunhed.zgal")
+(import "../scene.zgal")
 
-(main Gunhed
+(main PceScene
   (about "Gunhed's boss on a PC Engine VDC written as a compute shader")
   (window "gunhed_boss" 256 242)
   (timestep #:max 1/30 #:fixed 1/60)
