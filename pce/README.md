@@ -14,8 +14,8 @@ It takes two compute passes, neither with shared memory:
    in front.
 
 Both use their line's row of `registers.bin`, which holds the scroll and the settings the line was
-drawn with. An animated scene has a pass before these, `Animate`, which writes the game frame's memory
-([Animation](#animation)).
+drawn with. An animated scene has two passes before these, `AnimateMemory` and `AnimateRegisters`,
+which write the game frame's memory and each line's registers ([Animation](#animation)).
 
 The reference for how the hardware behaves is Beetle PCE Fast, whose pictures the scenes must match.
 Its colours are already sRGB, so they're stored in the picture as they are.
@@ -51,12 +51,13 @@ reads as they are:
 | `blocks.bin` | The number of frames and of changing blocks of 32 bytes (32 bits each), then the blocks' numbers (2096 of 16 bits, of which the first ones are used). Blocks 0 to 2047 are VRAM's, 2048 to 2079 the palette's and 2080 to 2095 the SAT's |
 | `contents.bin` | Every different 32 bytes that those blocks hold |
 | `picks.bin` | For each frame, which of `contents.bin` each changing block holds (16 bits each) |
-| `frames.bin` | For each frame, the scroll registers BXR and BYR (16 bits each), from which every line's scroll follows |
+| `frames.bin` | For each frame, which of the strips in `strips.bin` are its own: the first, and the last one's number plus 1 (32 bits each). Frames with the same strips share them |
+| `strips.bin` | The frames' strips: runs of lines that the registers draw as one. Each is 7 fields of 16 bits, the first line's number in the picture, then that line's horizontal and vertical scroll, flags, display line, MWR and HDR, as in `registers.bin`. In the display, the vertical scroll (in 9 bits) and the display line go up by 1 a line |
 | `info.txt` | The recording, its frames, and which frames (from 1) differ from the emulator's picture, as `frame:pixels` (none do) |
 
-`Animate` writes all of a frame's blocks and every line's scroll, so no frame depends on the one drawn
-before. Changes to other registers, or to the scroll partway down the picture, aren't supported, as no
-scene needs them.
+The two passes write all of a frame's blocks and every line's registers, so no frame depends on the one
+drawn before. Strips leave out the registers that the picture isn't drawn from, such as BXR as the game
+wrote it, which a line may not have latched. The VCE's control register can't change.
 
 Gunhed writes some of the score's tiles while the picture is drawn, so in 5 of the 360 frames the memory
 at the frame's end isn't what its picture was drawn with. The import undoes the writes that came too
@@ -70,10 +71,11 @@ for f in $(seq 6375 6494); do gth dump DATA_DIR RECORDING --frame $f --out DUMPS
 tools/animation/import-animation.py gunhed_fortress DUMPS_DIR
 ```
 
-The game harness's cores now dump `perLine=yes` frames, and the import takes one only when the game
-wrote no memory while its picture was drawn (its `*-writes.bin` files are empty). It refuses the
-others, so frames with late writes like the ones above can't be animated from new dumps until it
-learns them ([tools/dump/README.md](../tools/dump/README.md), "`gth dump`").
+The game harness's cores now dump `perLine=yes` frames, which say what the game wrote while the picture
+was drawn. The import takes such writes only when the picture is the same without them, and then holds
+the memory as the picture started. It refuses the others, so frames with late writes like the ones above
+can't be animated from new dumps until it learns them ([tools/dump/README.md](../tools/dump/README.md),
+"`gth dump`").
 
 The files grow with the number of frames: 120 take 69 to 77 KB, most of it the SAT.
 
@@ -87,7 +89,7 @@ The files grow with the number of frames: 120 take 69 to 77 KB, most of it the S
 - The limit on a line's sprites: 16 columns of 16 pixels. A 32-pixel sprite is two, so the limit can
   leave only its left half. Sprites beside the display count too.
 - Horizontal and vertical scroll, the background and the sprites turned on or off, and the tile map's
-  size, each taken from the line's own row of registers. The committed scenes have one set of
+  size, each taken from the line's own row of registers. Gunhed's scenes have one set of
   registers for the whole frame (`perLine=no`), so only made-up cases test changes between lines.
 - The display's width (HDW). A display narrower than the picture is centred in it, and the border's
   colour surrounds the display.
@@ -132,7 +134,9 @@ on the CPU:
 - `tests/pce/sprites_test.py` does the same for made-up sprite tables: every size and flip, priorities,
   the display's edges, a line's limit, all 64 sprites, cells past VRAM, lines with layers off, and
   other display widths.
-- `tests/pce/animation_test.py` draws frames of each scene's animation, some after it starts again, and
-  compares each with the same redraw of the memory that `assets/animation` holds for it.
+- `tests/pce/animation_test.py` draws a made-up animation, whose frames have random memory and strips of
+  lines with their own scroll, layers, tile map size and display. Then it draws frames of each scene's
+  animation, some after it starts again. It compares each with the same redraw of what
+  `assets/animation` holds for it.
 
 `make test-tools` tests `import-animation.py` on made-up dumps.

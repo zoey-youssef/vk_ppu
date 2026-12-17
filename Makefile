@@ -69,7 +69,7 @@ GENESIS_TEST = tests/genesis/genesis_planes.zgal
 $(eval $(call zgal-program,$(GENESIS_TEST),$(OUT)/genesis_planes,genesis_planes))
 $(eval $(call zgal-web-program,$(GENESIS_TEST),$(OUT)/web/genesis_planes))
 
-# And the PC Engine tests' (tests/pce/background_test.py and sprites_test.py)
+# And the PC Engine tests' (tests/pce/background_test.py, sprites_test.py and animation_test.py)
 PCE_TEST = tests/pce/pce_background.zgal
 $(eval $(call zgal-program,$(PCE_TEST),$(OUT)/pce_background,pce_background))
 $(eval $(call zgal-web-program,$(PCE_TEST),$(OUT)/web/pce_background))

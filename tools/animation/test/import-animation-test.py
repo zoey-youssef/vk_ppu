@@ -382,7 +382,41 @@ class ImportPcEngine(Case):
     more = "rows=242\nrowBytes=32\n"
 
     def unpack(self, index):
-        return unpack(self.out, index, 2048 + 32 + 16, 4)
+        """The frame's changing blocks, and its strips."""
+        blocks, frame = unpack(self.out, index, 2048 + 32 + 16, 8)
+        first, end = struct.unpack("<2I", frame)
+        return blocks, list(struct.iter_unpack("<7H", (self.out / "strips.bin").read_bytes()))[first:end]
+
+    @staticmethod
+    def strips(scroll_x, scroll_y):
+        """pce_memory()'s strips: the border above the display, the display, and the border below."""
+        return [(line, scroll_x, scroll_y, flags, 0, 0, 31) for line, flags in ((0, 3), (14, 11), (238, 3))]
+
+    @staticmethod
+    def set_row(files, line, **fields):
+        """Changes a line's registers, by the number of the field in its row."""
+        rows = files["registers.bin"] = bytearray(files["registers.bin"])
+        for field, value in fields.items():
+            struct.pack_into("<H", rows, line * 32 + int(field[1:]) * 2, value)
+
+    def per_line(self, frames, writes=(), counts=lambda line: 0, name="vram-writes.bin"):
+        """Writes perLine=yes dumps of `frames`, as the harness does, and the scene. The second has
+        these (word, value) `writes`, of which counts(line) are in the memory when a line is drawn."""
+        dumps = []
+        for i, files in enumerate(frames):
+            log = b"".join(words(120, 0, *write) for write in writes) if i == 1 else b""
+            row = [(counts(line), 0) if name.startswith("palette") else (0, counts(line))
+                   for line in range(PCE_HEIGHT)]
+            lines = b"".join(words(*n, 0, 0) for n in row) if i == 1 else bytes(PCE_HEIGHT * 8)
+            dumps.append({**files, "palette-writes.bin": b"", "vram-writes.bin": b"",
+                          "line-writes.bin": lines, name: log})
+        self.write(dumps)
+        for i, files in enumerate(dumps):
+            made = [len(files[log]) // 8 for log in ("palette-writes.bin", "vram-writes.bin")]
+            path = self.dumps / str(FIRST + i) / "info.txt"
+            info = path.read_text().replace("formatVersion=1", "formatVersion=2")
+            more = "paletteWrites={}\nvramWrites={}\nperLine=yes\n".format(*made)
+            path.write_text(info.replace("perLine=no\n", more))
 
     def test_holds_what_changes(self):
         """A tile, a colour and the sprite, which are blocks of VRAM, the palette and the SAT, and the
@@ -401,7 +435,9 @@ class ImportPcEngine(Case):
                 2080: files["sat.bin"][:32],
             }
             self.assertEqual(blocks, {at: bytes(data) for at, data in expected.items()})
-            self.assertEqual(frame, words(7, 500) if i == 1 else words(0, 0))
+            self.assertEqual(frame, self.strips(7, 500) if i == 1 else self.strips(0, 0))
+        # The first and third frames share their strips
+        self.assertEqual((self.out / "strips.bin").stat().st_size, 6 * 14)
 
     def test_undoes_a_late_tile(self):
         """Both tiles are written, but when tile 0x100's first three rows were already drawn."""
@@ -423,12 +459,47 @@ class ImportPcEngine(Case):
         self.write([first, second], {1: self.draw(first)[:120] + self.draw(second)[120:]})
         self.assertEqual(self.imports()[3], [f"2:{6 * 16}"])
 
-    def test_refuses_other_registers(self):
+    def test_holds_registers_by_line(self):
+        """Lines 100 to 119 scroll on their own, and lines 150 on are without sprites and with a wider
+        tile map. The registers as written, which aren't what lines are drawn from, aren't held."""
+        first, second = pce_memory(), pce_memory()
+        for line in range(100, 120):
+            self.set_row(second, line, _0=0xCC, _1=200, _2=33, _3=300, _10=33, _11=300 + line - 100)
+        for line in range(150, 238):
+            self.set_row(second, line, _12=9, _14=0x10)
+        second["sat.bin"][:2] = words(101 + 64)
+        self.write([first, second])
+        self.assertEqual(self.imports()[2:], (2, []))
+        border, display, below = self.strips(0, 0)
+        self.assertEqual(self.unpack(1)[1], [
+            border, display, (100, 33, 300, 11, 86, 0, 31), (120, 0, 106, 11, 106, 0, 31),
+            (150, 0, 136, 9, 136, 0x10, 31), below,
+        ])
+
+    def test_takes_writes_that_never_show(self):
+        """The second frame writes a tile that nothing shows, down the picture: the animation holds the
+        memory as the picture started."""
+        first, second = pce_memory(), pce_memory(7, 500)
+        self.per_line([first, second], [(0x200 * 16, 0xFFFF), (0x200 * 16 + 1, 0xFFFF)],
+                      lambda line: min(max(line - 120, 0), 2))
+        second["sat.bin"][:2] = words(101 + 64)
+        (self.dumps / str(FIRST + 1) / "sat.bin").write_bytes(second["sat.bin"])
+        write_png(self.dumps / str(FIRST + 1) / "screenshot.png", WIDTH, PCE_HEIGHT, self.draw(second))
+        self.assertEqual(self.imports()[2:], (2, []))
+        self.assertEqual(self.unpack(1), ({2080: bytes(second["sat.bin"][:32])}, self.strips(7, 500)))
+
+    def test_refuses_writes_that_show(self):
+        """A row of tile 0x101, on lines 38 to 45, and the background's colour, each from line 40 on."""
+        for name, write in (("vram-writes.bin", (0x101 * 16 + 5, 0xFFFF)), ("palette-writes.bin", (0, 0x1C0))):
+            with self.subTest(name):
+                self.per_line([pce_memory(), pce_memory()], [write], lambda line: int(line >= 40), name)
+                self.refuses("101: the game wrote memory while the picture was drawn, and it shows")
+
+    def test_refuses_the_colour_encoders_register(self):
         second = pce_memory()
-        second["registers.bin"] = bytearray(second["registers.bin"])
-        second["registers.bin"][100 * 32 + 2] = 1
+        self.set_row(second, 100, _15=4)
         self.write([pce_memory(), second])
-        self.refuses("registers other than the scroll change")
+        self.refuses("the VCE's control register changes")
 
     def test_refuses_a_missing_row(self):
         second = pce_memory()
@@ -441,24 +512,6 @@ class ImportPcEngineCd(ImportPcEngine):
     """A PC Engine CD scene, whose dumps differ in the console alone, so it takes the same ones."""
 
     console = "PC Engine CD"
-
-    def test_takes_per_line_dumps(self):
-        """The harness's dumps of it are perLine=yes."""
-        second = pce_memory(7, 500)
-        self.write([pce_memory(), second])
-        for number in (FIRST, FIRST + 1):
-            dump = self.dumps / str(number)
-            for name, size in (("line-writes.bin", 8 * PCE_HEIGHT), ("palette-writes.bin", 0),
-                               ("vram-writes.bin", 0)):
-                (dump / name).write_bytes(bytes(size))
-            info = (dump / "info.txt").read_text()
-            counts = "paletteWrites=0\nvramWrites=0\nperLine=yes\n"
-            (dump / "info.txt").write_text(info.replace("perLine=no\n", counts))
-        second["sat.bin"][:2] = words(101 + 64)
-        (self.dumps / str(FIRST + 1) / "sat.bin").write_bytes(second["sat.bin"])
-        write_png(self.dumps / str(FIRST + 1) / "screenshot.png", WIDTH, PCE_HEIGHT, self.draw(second))
-        self.assertEqual(self.imports()[2:], (2, []))
-        self.assertEqual(self.unpack(1), ({2080: bytes(second["sat.bin"][:32])}, words(7, 500)))
 
     def test_refuses_the_other_console(self):
         """A PC Engine dump among a PC Engine CD scene's."""

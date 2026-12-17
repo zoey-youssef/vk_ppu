@@ -6,8 +6,8 @@
 ;;
 ;; Two passes: SelectLineSprites picks each line's sprites from the sprite table, and Vdc draws the
 ;; picture. Each of Vdc's invocations draws one pixel on its own, without shared memory, from the
-;; registers its line was drawn with. Before them, an animated scene's Animate puts the game frame's
-;; memory in place.
+;; registers its line was drawn with. Before them, an animated scene's AnimateMemory and
+;; AnimateRegisters put the game frame's memory and each line's registers in place.
 
 ;; What every system's PPU shares: Show and rgb565Color
 (import "../common/ppu.zgal")
@@ -223,8 +223,8 @@
      (store! picture (ivec2 globalInvocationId.xy) (vceColor (at palette.colors index))))))
 
 ;; An animation (assets/animation, from tools/animation/import-animation.py): what changes in the
-;; memories over a run of the game's frames. Blocks of 32 bytes are numbered through VRAM, then the
-;; palette, then the SAT: 2096 in all.
+;; memories and registers over a run of the game's frames. Blocks of 32 bytes are numbered through
+;; VRAM, then the palette, then the SAT: 2096 in all.
 (define paletteBlocks 2048) ; The palette's first block: VRAM has 2048
 (define satBlocks 2080)     ; The SAT's: the palette has 32, and the SAT 16
 
@@ -233,43 +233,45 @@
   (frameCount uint)
   (blockCount uint)
   (blocks (array uint16 2096))) ; The first blockCount, in order
-;; A frame's scroll, the only registers that change
+;; Which strips are a frame's: stripsFirst to stripsEnd less 1. Frames with the same ones share them.
 (struct AnimationFrame
-  (scrollX uint16)  ; BXR
-  (scrollY uint16)) ; BYR
+  (stripsFirst uint)
+  (stripsEnd uint))
+;; Lines of the picture one after the other, from firstLine to the next strip's or the picture's end,
+;; that the background scrolls as one: the registers of the first of them, as in LineRegisters. Those
+;; that the picture isn't drawn from are left out.
+(struct Strip
+  (firstLine uint16)         ; The frame's first strip has 0
+  (scrollX uint16)
+  (scrollY uint16)           ; If the strip is in the display, this and line go up by 1 a line
+  (flags uint16)
+  (line uint16)
+  (memoryWidth uint16)
+  (horizontalDisplay uint16))
 ;; A block: a background tile, a quarter of a sprite cell, 16 colours, 4 sprites of the SAT
 (struct MemoryBlock
   (words (array uint16 16)))
 
-;; Writes a game frame's memory: the scroll into each line's registers, and every block that the
-;; animation changes, so a frame doesn't depend on which one was drawn before it. One invocation a
-;; block, the first 242 of which also write a line each.
-(compute-material Animate
+;; The animation's frame, from 0, for a game frame: 1 is the scene's own. After the last, it starts
+;; again.
+(define (animationFrame [gameFrame : uint] [frameCount : uint]) : uint
+  (remainder (- (max gameFrame 1) 1) frameCount))
+
+;; Writes a game frame's memory: every block that the animation changes, so a frame doesn't depend on
+;; which one was drawn before it. One invocation a block.
+(compute-material AnimateMemory
   (workgroup 64)
   (bindings
    (vram (buffer Vram))
    (palette (buffer Palette))
    (sat (buffer Sat))
-   (registers (buffer Registers))
-   (frames (buffer-array AnimationFrame))
    (changing (buffer AnimationBlocks))
    (contents (buffer-array MemoryBlock)) ; All that the changing blocks hold over the animation
    (picks (buffer-array uint16)))        ; Which of contents each one holds, a row of blocks a frame
-  (push (gameFrame uint))                ; From 1, the scene's own frame. After the last, it starts again.
+  (push (gameFrame uint))
   (compute
    (let* ([i globalInvocationId.x]
-          [frame (remainder (- (max gameFrame 1) 1) changing.frameCount)])
-     (when (< i 242)
-       (let* ([x (uint (.scrollX (at frames frame)))]
-              [y (uint (.scrollY (at frames frame)))]
-              [state (at registers.lines i)]
-              [displayed (not= (bitand state.flags lineDisplayed) 0)])
-         (write! (.scrollXWritten (at registers.lines i)) (uint16 x))
-         (write! (.scrollYWritten (at registers.lines i)) (uint16 y))
-         (write! (.scrollX (at registers.lines i)) (uint16 x))
-         ;; The VDC counts the background's rows from BYR, in 9 bits
-         (write! (.scrollY (at registers.lines i))
-                 (uint16 (if displayed (bitand (+ y state.line) #x1FF) y)))))
+          [frame (animationFrame gameFrame changing.frameCount)])
      ;; The dispatch has room for more blocks than most animations change
      (when (< i changing.blockCount)
        (let* ([block (uint (at changing.blocks i))]
@@ -290,6 +292,38 @@
                               (uint16 (at (.words (at contents pick)) (+ (* n 4) 2)))
                               (uint16 (at (.words (at contents pick)) (+ (* n 4) 3))))))]))))))
 
+;; Writes the registers that a game frame's picture is drawn from, each line's from its strip. One
+;; invocation a line. The others stay the scene's own frame's.
+(compute-material AnimateRegisters
+  (workgroup 64)
+  (bindings
+   (registers (buffer Registers))
+   (changing (buffer AnimationBlocks))
+   (frames (buffer-array AnimationFrame))
+   (strips (buffer-array Strip)))
+  (push (gameFrame uint))
+  (compute
+   (let* ([y globalInvocationId.x]
+          [frame (animationFrame gameFrame changing.frameCount)]
+          [end (.stripsEnd (at frames frame))])
+     ;; The dispatch is rounded up to whole workgroups
+     (unless (< y 242) (return!))
+     (let* ([index
+             (while ([n (.stripsFirst (at frames frame))])
+               (and (< (+ n 1) end) (<= (.firstLine (at strips (+ n 1))) y))
+               (+ n 1))]
+            [strip (at strips index)]
+            [displayed (not= (bitand strip.flags lineDisplayed) 0)]
+            [down (if displayed (- y strip.firstLine) (uint 0))])
+       (write! (.scrollX (at registers.lines y)) (uint16 strip.scrollX))
+       ;; The VDC counts the background's rows in 9 bits
+       (write! (.scrollY (at registers.lines y))
+               (uint16 (if displayed (bitand (+ strip.scrollY down) #x1FF) strip.scrollY)))
+       (write! (.flags (at registers.lines y)) (uint16 strip.flags))
+       (write! (.line (at registers.lines y)) (uint16 (+ strip.line down)))
+       (write! (.memoryWidth (at registers.lines y)) (uint16 strip.memoryWidth))
+       (write! (.horizontalDisplay (at registers.lines y)) (uint16 strip.horizontalDisplay))))))
+
 ;; Draws a scene from the files of its assets. The scene gives the picture's width, as images are
 ;; sized before the registers are read: the dump's, which its dot clock sets (256 at 5.37 MHz). The
 ;; height is always Registers' 242 lines. An animated scene also has the files of assets/animation,
@@ -308,21 +342,25 @@
   (buffer-file changing AnimationBlocks "animation/blocks.bin" #:when animated)
   (buffer-file contents MemoryBlock "animation/contents.bin" #:when animated)
   (buffer-file picks uint16 "animation/picks.bin" #:when animated)
+  (buffer-file strips Strip "animation/strips.bin" #:when animated)
   (buffer lines LineSprites 242 #:frames per-frame)
   (image picture rgba8 (fixed pictureWidth 242) #:frames per-frame)
   (sampler nearest #:filter nearest)
   ;; Shown in a window; headless, the capture reads the picture
   (target screen (surface #:depth none) #:when (not headless))
 
-  ;; As many invocations as there are blocks, as the graph can't count a file's elements: Animate
-  ;; skips the rest
-  (material animating Animate vram palette sat registers frames changing contents picks
+  ;; As many invocations as there are blocks, as the graph can't count a file's elements:
+  ;; AnimateMemory skips the rest
+  (material animatingMemory AnimateMemory vram palette sat changing contents picks
             #:push ((gameFrame gameFrame)) #:invocations (2096) #:when animated)
+  (material animatingRegisters AnimateRegisters registers changing frames strips
+            #:push ((gameFrame gameFrame)) #:invocations (242) #:when animated)
   (material selecting SelectLineSprites sat registers lines #:invocations (242))
   (material vdc Vdc vram palette registers lines picture #:invocations (pictureWidth 242))
   (material showing Show picture (pictureSampler nearest) #:when (not headless))
 
-  (dispatch animate animating #:when animated)
+  (dispatch animateMemory animatingMemory #:when animated)
+  (dispatch animateRegisters animatingRegisters #:when animated)
   (dispatch selectSprites selecting)
   (dispatch render vdc)
   (draw show screen showing 3 #:when (not headless))

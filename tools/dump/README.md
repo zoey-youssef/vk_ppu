@@ -46,10 +46,10 @@ format changes; ppu reads versions 1 and 2. In short:
   pick frames from a recording.
 
 The Genesis and PC Engine renderers draw a scene's own frame from its memory files and register rows
-only, so it must not write memory while it is drawn (its `*-writes.bin` files empty). The frames after
-it, in a Genesis scene's animation, may write VRAM. SNES scenes may have colour writes, which the SNES
-renderer replays line by line, as `dkc_jungle`'s HDMA colour gradient needs, but no VRAM or OAM writes
-yet ([snes/README.md](../../snes/README.md)).
+only, so what it writes to memory while it is drawn must not show in its picture (best if its
+`*-writes.bin` files are empty). The frames after it, in a Genesis scene's animation, may write VRAM.
+SNES scenes may have colour writes, which the SNES renderer replays line by line, as `dkc_jungle`'s
+HDMA colour gradient needs, but no VRAM or OAM writes yet ([snes/README.md](../../snes/README.md)).
 
 `import-animation.py` makes a scene's animation from dumps of its frame and the ones after it. What
 it takes depends on the system:
@@ -58,8 +58,9 @@ it takes depends on the system:
   while it was drawn (`vram-writes.bin`). It refuses writes to the sprite table, colours or vertical
   scrolls while it was drawn, and a line whose registers aren't those of `registers.bin`. It takes
   `perLine=no` dumps too, which hold the memory as each frame ended.
-- PC Engine and PC Engine CD: it holds one memory a frame, so it takes `perLine=no` dumps, and
-  `perLine=yes` ones only when nothing was written while the picture was drawn.
+- PC Engine and PC Engine CD: it holds each line's registers, but one memory a frame. It takes
+  `perLine=no` dumps, and `perLine=yes` ones only when what was written while the picture was drawn
+  doesn't show in it: it redraws the picture without those writes, and refuses the dump if it differs.
 - SNES: `perLine=yes` dumps only. It holds each line's registers and the colours written while the
   picture was drawn (`cgram-writes.bin`), and refuses VRAM and OAM writes while it was drawn, as
   well as high-resolution frames and the registers that `check-scene.py` refuses.

@@ -12,8 +12,10 @@ A perLine=yes dump says what each line was drawn with. On Genesis the game may t
 the picture is drawn, which the animation holds line by line, but not the sprite table, colours,
 vertical scrolls or registers. On SNES, whose dumps must be perLine=yes, the registers may change from
 line to line, and the game may write colours while the picture is drawn (an HDMA gradient): the
-animation holds both, and VRAM or OAM writes are refused. On PC Engine and PC Engine CD nothing may
-change while the picture is drawn.
+animation holds both, and VRAM or OAM writes are refused. On PC Engine and PC Engine CD the registers
+may change from line to line too. The game may write memory while the picture is drawn only where that
+doesn't show in it, as when it writes the copy of the sprite table that the chip takes afterwards: the
+animation holds the memory as the picture started.
 
 A perLine=no dump holds the memory as it was at its frame's end, but the game may have written some
 while the picture was drawn. What the picture was drawn with is then partly the frame before's. So
@@ -62,15 +64,14 @@ class System:
     # Whether it takes perLine=no dumps, which hold the memory as the frame ended: some writes may have
     # missed the picture
     late_writes = True
-    # What it refuses a perLine=yes dump for writing while the picture was drawn
-    refused = "memory"
     # The bits of each channel that are compared with the screenshot, as check-scene.py does
     bits = 0xFF
 
     @classmethod
-    def frame_files(cls, frames):
-        """The animation's files that hold what isn't in blocks, from each frame's files."""
-        return {"frames.bin": b"".join(cls.frame(files, frames[0]) for files in frames)}
+    def held(cls, files, width, height):
+        """What the animation is made from, of a perLine=yes dump's files. Raises ValueError if the
+        picture depends on more."""
+        return files
 
 
 class Genesis(System):
@@ -137,6 +138,7 @@ class PcEngine(System):
     """As Genesis, for a PC Engine or PC Engine CD scene."""
 
     blocks = (65536 + 1024 + 512) // BLOCK
+    per_line = ("line-writes.bin", "palette-writes.bin", "vram-writes.bin")
     step = 2  # A word, which is what the game writes
     # Only writes to VRAM are undone: in Gunhed's dumps nothing else comes too late for the picture
     picture_registers = ()
@@ -146,19 +148,51 @@ class PcEngine(System):
     def memory(files):
         return files["vram.bin"] + files["palette.bin"] + files["sat.bin"]
 
+    @classmethod
+    def held(cls, files, width, height):
+        """The files without the writes while the picture was drawn, which mustn't show in it."""
+        started = {name: data for name, data in files.items() if name not in cls.per_line}
+        written = files["palette-writes.bin"] or files["vram-writes.bin"]
+        if written and cls.draw(started, width, height) != cls.draw(files, width, height):
+            raise ValueError("the game wrote memory while the picture was drawn, and it shows in the"
+                             " picture, which the animation doesn't hold")
+        return started
+
     @staticmethod
-    def frame(files, first):
-        """The frame's BXR and BYR, which give every row of its registers from the first frame's."""
-        scroll_x, scroll_y = struct.unpack_from("<2H", files["registers.bin"], 4)
-        rows = bytearray(first["registers.bin"])
-        for at in range(0, len(rows), 32):
-            flags, line = struct.unpack_from("<2H", rows, at + 24)
-            drawn_y = (scroll_y + line) & 0x1FF if flags & 8 else scroll_y
-            struct.pack_into("<2H", rows, at + 4, scroll_x, scroll_y)
-            struct.pack_into("<2H", rows, at + 20, scroll_x, drawn_y)
-        if rows != files["registers.bin"]:
-            raise ValueError("registers other than the scroll change, which the animation doesn't hold")
-        return struct.pack("<2H", scroll_x, scroll_y)
+    def strips(files):
+        """The frame's strips: lines one after the other whose registers are the first one's, but that
+        the background's row and the line's number count up in the display. Each is its first line,
+        then that line's x and y scrolls, flags, number, MWR and HDR, which are all the registers that
+        the picture is drawn from."""
+        strips = []
+        for line, row in enumerate(struct.iter_unpack("<16H", files["registers.bin"])):
+            state = (*row[10:15], row[6])
+            if strips:
+                first, scroll_x, scroll_y, flags, number, *sizes = strips[-1]
+                down = line - first if flags & 8 else 0
+                y = scroll_y + down & 0x1FF if flags & 8 else scroll_y
+                if state == (scroll_x, y, flags, number + down & 0xFFFF, *sizes):
+                    continue
+            strips.append((line, *state))
+        return strips
+
+    @classmethod
+    def frame_files(cls, frames):
+        """frames.bin says which of strips.bin are each frame's. Frames share lists of them."""
+        rows = (row for files in frames for row in struct.iter_unpack("<16H", files["registers.bin"]))
+        if len({row[15] for row in rows}) > 1:
+            raise ValueError("the VCE's control register changes, which the animation doesn't hold")
+        strips, places, ranges = [], {}, []
+        for files in frames:
+            found = tuple(cls.strips(files))
+            if found not in places:
+                places[found] = len(strips)
+                strips += found
+            ranges += places[found], places[found] + len(found)
+        return {
+            "frames.bin": struct.pack(f"<{len(ranges)}I", *ranges),
+            "strips.bin": b"".join(struct.pack("<7H", *strip) for strip in strips),
+        }
 
 
 class Snes(System):
@@ -360,13 +394,16 @@ def as_drawn(system, before, files, screenshot):
 
 
 def drawn_frame(job):
-    """(files, different pixels) of frame `number` of the dumps in `dumps`, as it was drawn."""
+    """(files, different pixels) of frame `number` of the dumps in `dumps`, as the animation draws it."""
     dumps, number, first, console = job
     files, screenshot, _ = read_frame(dumps / str(number), number, console)
     system = SYSTEMS[console]
     try:
         # A dump that says what each line was drawn with has nothing to undo
-        if number == first or "line-writes.bin" in files:
+        if "line-writes.bin" in files:
+            files = system.held(files, *screenshot[:2])
+            return files, len(different(system, files, screenshot))
+        if number == first:
             return files, len(different(system, files, screenshot))
         before = read_frame(dumps / str(number - 1), number - 1, console)[0]
         return as_drawn(system, before, files, screenshot)

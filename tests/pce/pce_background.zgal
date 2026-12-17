@@ -1,19 +1,23 @@
 ;; Draws whatever PC Engine dump is in the assets directory beside it, at a width its option gives:
-;; background_test.py's and sprites_test.py's program, which put each of their cases there in turn.
+;; the program of background_test.py, sprites_test.py and animation_test.py, which put each of their
+;; cases there in turn.
 
 (import "../../pce/pce.zgal")
 
 (app PceBackground
   (parameter pictureWidth uint)
+  (parameter gameFrame uint)
   (run PceGraph
     (headless headless)
     (capture capture)
     (pictureWidth pictureWidth)
-    (animated #f)
-    (gameFrame 1)))
+    (animated (> gameFrame 0))
+    (gameFrame gameFrame)))
 
 (main PceBackground
-  (about "Draws the PC Engine dump in assets, for tests/pce/background_test.py and sprites_test.py")
+  (about "Draws the PC Engine dump in assets, for the tests in tests/pce")
   (option pictureWidth "--width" "the picture's width by dot clock: 256, 352 (341 in Mesen) or 512"
           #:default 256)
+  (option gameFrame "--game-frame" "draw this frame, from 1, of assets/animation; 0 draws the dump"
+          #:default 0)
   (capture captured))
