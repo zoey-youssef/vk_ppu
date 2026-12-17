@@ -1,21 +1,25 @@
 ;; Draws whatever Genesis dump is in the assets directory beside it, at a size its options give:
-;; the program of planes_test.py and sprites_test.py, which put each of their cases there in turn.
+;; the program of planes_test.py, sprites_test.py and animation_test.py, which put each of their cases
+;; there in turn.
 
 (import "../../genesis/genesis.zgal")
 
 (app GenesisPlanes
   (parameter pictureWidth uint)
   (parameter pictureHeight uint)
+  (parameter gameFrame uint)
   (run GenesisGraph
     (headless headless)
     (capture capture)
     (pictureWidth pictureWidth)
     (pictureHeight pictureHeight)
-    (animated #f)
-    (gameFrame 1)))
+    (animated (> gameFrame 0))
+    (gameFrame gameFrame)))
 
 (main GenesisPlanes
-  (about "Draws the Genesis dump in assets, for planes_test.py and sprites_test.py in tests/genesis")
+  (about "Draws the Genesis dump in assets, for the tests in tests/genesis")
   (option pictureWidth "--width" "the picture's width: 320 (H40) or 256 (H32)" #:default 320)
   (option pictureHeight "--height" "the picture's height: 224 or 240" #:default 224)
+  (option gameFrame "--game-frame" "draw this frame, from 1, of assets/animation; 0 draws the dump"
+          #:default 0)
   (capture captured))

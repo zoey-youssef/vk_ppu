@@ -5,7 +5,8 @@
 ;; Three passes: FindSprites walks the sprite table's linked list once, SelectLineSprites picks each
 ;; line's sprites from it, and Vdp draws the picture. Each of Vdp's invocations draws one pixel on its
 ;; own, without shared memory: it finds each layer's pixel there, then keeps the front-most opaque one.
-;; Before them, an animated scene's Animate puts the game frame's memory in place.
+;; Before them, an animated scene's AnimateMemory and AnimateRegisters put the game frame's memory in
+;; place, and say what the game then wrote to VRAM while the picture was drawn.
 
 ;; What every system's PPU shares: Show and rgb565Color
 (import "../common/ppu.zgal")
@@ -41,6 +42,18 @@
   (count uint)
   (cut uint) ; How many pixels the last one loses on its right to the line's limit of pixels
   (indices (array uint 20)))
+
+;; A word that the game wrote to VRAM while the picture was drawn. Lines before `line` were drawn with
+;; what was there, and those from it on with `value`, until a later write of the word.
+(struct VramWrite
+  (line uint)
+  (word uint) ; Its number: half its address
+  (value uint))
+;; The picture's writes, in the order made, which is by line. A picture has up to 256, which is what
+;; import-animation.py takes.
+(struct VramWrites
+  (count uint)
+  (writes (array VramWrite 256)))
 
 ;; Which bits of the line pick its horizontal scroll, by register 11's mode: one for the whole
 ;; screen, the first 8 lines' repeated (an invalid mode), one per cell of 8 lines, one per line
@@ -145,8 +158,9 @@
        (write! (.count (at lines line)) count)
        (write! (.cut (at lines line)) (if (> pixels maxPixels) (- pixels maxPixels) (uint 0)))))))
 
-;; Draws the picture. A layer's pixel is its CRAM index in bits 0 to 5 and its priority in bit 6, or
-;; 0 where it's transparent.
+;; Draws the picture, each line with VRAM as it was then. The sprites' list is the exception: it is the
+;; one the picture started with. A layer's pixel is its CRAM index in bits 0 to 5 and its priority in
+;; bit 6, or 0 where it's transparent.
 (compute-material Vdp
   (workgroup 8 8)
   (bindings
@@ -156,25 +170,35 @@
    (registers (buffer Registers))
    (list (buffer SpriteList))
    (lines (buffer-array LineSprites))
+   (vramWrites (buffer VramWrites))
    (picture (storage-image)))
 
   (define (vdpRegister [n : uint]) : uint
     (at registers.values n))
 
-  (define (vramWord [address : uint]) : uint
-    (bitor (shl (at vram.bytes address) 8) (at vram.bytes (+ address 1))))
+  ;; The word at an even address, as line y was drawn with it
+  (define (vramWord [address : uint] [y : uint]) : uint
+    (let* ([(k word)
+            (while ([k (uint 0)]
+                    [word (bitor (shl (at vram.bytes address) 8) (at vram.bytes (+ address 1)))])
+              (and (< k vramWrites.count) (<= (.line (at vramWrites.writes k)) y))
+              (values (+ k 1)
+                      (if (= (.word (at vramWrites.writes k)) (/ address 2))
+                          (.value (at vramWrites.writes k))
+                          word)))])
+      word))
 
   (define (vsramWord [n : uint]) : uint
     (bitor (shl (at vsram.bytes (* n 2)) 8) (at vsram.bytes (+ (* n 2) 1))))
 
   ;; Pixel (x, y), each taken modulo 8, of the tile a tile map entry names. An entry is the priority
   ;; (bit 15), the palette (2 bits), the vertical and horizontal flips, and the tile (11 bits). A tile
-  ;; is 8 rows of 4 bytes, two pixels each, the left one in the high bits.
-  (define (entryPixel [entry : uint] [x : uint] [y : uint]) : uint
+  ;; is 8 rows of 2 words, four pixels each, the left one in the high bits. line is the screen's.
+  (define (entryPixel [entry : uint] [x : uint] [y : uint] [line : uint]) : uint
     (let* ([column (bitand (if (not= (bitand entry #x0800) 0) (- 7 x) x) 7)]
            [row (bitand (if (not= (bitand entry #x1000) 0) (- 7 y) y) 7)]
-           [pair (at vram.bytes (+ (* (bitand entry #x7FF) 32) (* row 4) (/ column 2)))]
-           [value (if (= (bitand column 1) 0) (shr pair 4) (bitand pair 15))])
+           [four (vramWord (+ (* (bitand entry #x7FF) 32) (* row 4) (* (/ column 4) 2)) line)]
+           [value (bitand (shr four (* (- 3 (bitand column 3)) 4)) 15)])
       (if (= value 0)
           (uint 0)
           (bitor value (bitand (shr entry 9) #x30) (shl (shr entry 15) 6)))))
@@ -183,7 +207,7 @@
   ;; on this line: past a window on the left.
   (define (planePixel [plane : uint] [base : uint] [left : uint] [x : uint] [y : uint]) : uint
     (let* ([scrollLine (bitand y (at scrollLineMasks (bitand (vdpRegister 11) 3)))]
-           [scrollX (vramWord (+ (shl (bitand (vdpRegister 13) #x3F) 10) (* scrollLine 4) (* plane 2)))]
+           [scrollX (vramWord (+ (shl (bitand (vdpRegister 13) #x3F) 10) (* scrollLine 4) (* plane 2)) y)]
            ;; The VDP draws columns of 16 pixels, moved right by the scroll's low 4 bits, which leaves
            ;; part of a column at the left edge
            [fine (bitand scrollX 15)]
@@ -204,14 +228,14 @@
            [mapY (bitand (+ y scrollY) (- (* heightCells 8) 1))]
            ;; A plane's tile map is 8 KB at most
            [cell (bitand (* (+ (* (/ mapY 8) widthCells) (/ mapX 8)) 2) #x1FFF)])
-      (entryPixel (vramWord (+ base cell)) mapX mapY)))
+      (entryPixel (vramWord (+ base cell) y) mapX mapY y)))
 
   ;; The window's pixel: it doesn't scroll, and its tile map is as wide as the screen needs
   (define (windowPixel [x : uint] [y : uint]) : uint
     (let* ([h40 (bitand (vdpRegister 12) 1)]
            [base (shl (bitand (vdpRegister 3) (if (= h40 1) #x3C #x3E)) 10)]
            [cell (+ (* (/ y 8) (shl 32 h40)) (/ x 8))])
-      (entryPixel (vramWord (+ base (* cell 2))) x y)))
+      (entryPixel (vramWord (+ base (* cell 2)) y) x y y)))
 
   ;; The sprite's pixel at (x, y) of the screen, 0 outside it or in its last cut columns. Its cells'
   ;; tiles follow each other down each column, then across, and flips mirror the whole sprite.
@@ -226,7 +250,7 @@
                  [cellY (uint (/ (if (not= (bitand sprite.entry #x1000) 0) (- height 1 row) row) 8))]
                  [tile (bitand (+ sprite.entry (* cellX sprite.rows) cellY) #x7FF)])
             ;; entryPixel flips within the cell
-            (entryPixel (bitor (bitand sprite.entry #xF800) tile) (uint column) (uint row))))))
+            (entryPixel (bitor (bitand sprite.entry #xF800) tile) (uint column) (uint row) y)))))
 
   ;; The pixel of the first of line y's sprites that is opaque at x, whatever its priority
   (define (spritesPixel [x : uint] [y : uint]) : uint
@@ -268,48 +292,97 @@
      (store! picture (ivec2 globalInvocationId.xy) (cramColor color)))))
 
 ;; An animation (assets/animation, from tools/animation/import-animation.py): what changes in the
-;; VDP's memory over a run of the game's frames. CRAM doesn't.
+;; VDP's memory over a run of the game's frames. Blocks of 32 bytes are numbered through VRAM, then
+;; CRAM, then VSRAM: 2055 in all.
+(define cramBlocks 2048)  ; CRAM's first block: VRAM has 2048
+(define vsramBlocks 2052) ; VSRAM's: CRAM has 4. VSRAM's third is only half used, as it has 80 bytes.
 
-;; How many frames it has, and which blocks of 32 bytes of VRAM change
+;; How many frames it has, and which blocks change
 (struct AnimationBlocks
   (frameCount uint)
   (blockCount uint)
-  (blocks (array uint16 2048))) ; The first blockCount, in order
-;; A frame's registers, and planes A's and B's vertical scrolls, the first two words of VSRAM
+  (blocks (array uint16 2056))) ; The first blockCount, in order (the last of the 2056 fills a word)
+;; A frame's registers, and its VRAM writes while the picture was drawn: the animation's LineChanges
+;; from writesFirst to before writesEnd
 (struct AnimationFrame
   (registers (array uint8 24))
-  (scrolls (array uint8 4)))
-;; 32 bytes of VRAM: a tile, or part of a table
-(struct VramBlock
+  (writesFirst uint)
+  (writesEnd uint))
+;; A VramWrite, as the file holds it
+(struct LineChange
+  (line uint16)
+  (word uint16)
+  (value uint16))
+;; A block: a tile, part of a table, 16 colours or 8 columns' vertical scrolls
+(struct MemoryBlock
   (bytes (array uint8 32)))
 
-;; Writes a game frame's memory: its registers and scrolls, and every block of VRAM that the animation
-;; changes, so a frame doesn't depend on which one was drawn before it. One invocation a block.
-(compute-material Animate
+;; The animation's frame, from 0, for a game frame. Those count from 1, the scene's own frame, and
+;; after the last it starts again.
+(define (animationFrame [gameFrame : uint] [frameCount : uint]) : uint
+  (remainder (- (max gameFrame 1) 1) frameCount))
+
+;; Writes every block that the animation changes as it is when the game frame's picture starts, so a
+;; frame doesn't depend on which one was drawn before it. One invocation a block.
+(compute-material AnimateMemory
   (workgroup 64)
   (bindings
    (vram (buffer Vram))
+   (cram (buffer Cram))
    (vsram (buffer Vsram))
-   (registers (buffer Registers))
-   (frames (buffer-array AnimationFrame))
    (changing (buffer AnimationBlocks))
-   (contents (buffer-array VramBlock)) ; All that the changing blocks hold over the animation
-   (picks (buffer-array uint16)))      ; Which of contents each one holds, a row of blocks a frame
-  (push (gameFrame uint))              ; From 1, the scene's own frame. After the last, it starts again.
+   (contents (buffer-array MemoryBlock)) ; All that the changing blocks hold over the animation
+   (picks (buffer-array uint16)))        ; Which of contents each one holds, a row of blocks a frame
+  (push (gameFrame uint))
   (compute
-   (let* ([i globalInvocationId.x]
-          [frame (remainder (- (max gameFrame 1) 1) changing.frameCount)])
-     (when (= i 0)
-       (for ([n (range (uint 0) 24)])
-         (write! (at registers.values n) (uint8 (at (.registers (at frames frame)) n))))
-       (for ([n (range (uint 0) 4)])
-         (write! (at vsram.bytes n) (uint8 (at (.scrolls (at frames frame)) n)))))
+   (let* ([i globalInvocationId.x])
      ;; The dispatch has room for more blocks than most animations change
-     (when (< i changing.blockCount)
-       (let* ([start (* (at changing.blocks i) 32)]
-              [pick (at picks (+ (* frame changing.blockCount) i))])
-         (for ([n (range (uint 0) 32)])
-           (write! (at vram.bytes (+ start n)) (uint8 (at (.bytes (at contents pick)) n)))))))))
+     (unless (< i changing.blockCount) (return!))
+     (let* ([frame (animationFrame gameFrame changing.frameCount)]
+            [block (uint (at changing.blocks i))]
+            [pick (at picks (+ (* frame changing.blockCount) i))])
+       (for ([n (range (uint 0) 32)])
+         (let* ([byte (at (.bytes (at contents pick)) n)])
+           (cond
+             [(< block cramBlocks) (write! (at vram.bytes (+ (* block 32) n)) (uint8 byte))]
+             [(< block vsramBlocks)
+              (write! (at cram.bytes (+ (* (- block cramBlocks) 32) n)) (uint8 byte))]
+             [else
+              (let* ([byteAt (+ (* (- block vsramBlocks) 32) n)])
+                (when (< byteAt 80)
+                  (write! (at vsram.bytes byteAt) (uint8 byte))))])))))))
+
+;; Writes the game frame's registers, and what it writes to VRAM while its picture is drawn, in a
+;; single invocation
+(compute-material AnimateRegisters
+  (workgroup 1)
+  (bindings
+   (registers (buffer Registers))
+   (vramWrites (buffer VramWrites))
+   (changing (buffer AnimationBlocks))
+   (frames (buffer-array AnimationFrame))
+   (changes (buffer-array LineChange)))
+  (push (gameFrame uint))
+  (compute
+   (let* ([frame (animationFrame gameFrame changing.frameCount)]
+          [first (.writesFirst (at frames frame))]
+          [count (- (.writesEnd (at frames frame)) first)])
+     (for ([n (range (uint 0) 24)])
+       (write! (at registers.values n) (uint8 (at (.registers (at frames frame)) n))))
+     (write! vramWrites.count count)
+     (for ([n (range (uint 0) count)])
+       (write! (at vramWrites.writes n)
+               (VramWrite (uint (.line (at changes (+ first n))))
+                          (uint (.word (at changes (+ first n))))
+                          (uint (.value (at changes (+ first n))))))))))
+
+;; In AnimateRegisters' place for a dump on its own: no writes while the picture is drawn
+(compute-material NoVramWrites
+  (workgroup 1)
+  (bindings
+   (vramWrites (buffer VramWrites)))
+  (compute
+   (write! vramWrites.count 0)))
 
 ;; Draws a scene from the four files of its assets. The scene gives the picture's size, as images are
 ;; sized before the registers are read: 320 (H40) or 256 (H32) by 224 or 240 pixels. An animated scene
@@ -327,8 +400,10 @@
   (buffer-file registers Registers "registers.bin")
   (buffer-file frames AnimationFrame "animation/frames.bin" #:when animated)
   (buffer-file changing AnimationBlocks "animation/blocks.bin" #:when animated)
-  (buffer-file contents VramBlock "animation/contents.bin" #:when animated)
+  (buffer-file contents MemoryBlock "animation/contents.bin" #:when animated)
   (buffer-file picks uint16 "animation/picks.bin" #:when animated)
+  (buffer-file changes LineChange "animation/changes.bin" #:when animated)
+  (buffer vramWrites VramWrites 1 #:frames per-frame)
   (buffer list SpriteList 1 #:frames per-frame)
   (buffer lines LineSprites pictureHeight #:frames per-frame)
   (image picture rgba8 (fixed pictureWidth pictureHeight) #:frames per-frame)
@@ -336,17 +411,23 @@
   ;; Shown in a window; headless, the capture reads the picture
   (target screen (surface #:depth none) #:when (not headless))
 
-  ;; As many invocations as VRAM has blocks, as the graph can't count a file's elements: Animate
-  ;; skips the rest
-  (material animating Animate vram vsram registers frames changing contents picks
-            #:push ((gameFrame gameFrame)) #:invocations (2048) #:when animated)
+  ;; As many invocations as there are blocks, as the graph can't count a file's elements:
+  ;; AnimateMemory skips the rest
+  (material animatingMemory AnimateMemory vram cram vsram changing contents picks
+            #:push ((gameFrame gameFrame)) #:invocations (2055) #:when animated)
+  (material animatingRegisters AnimateRegisters registers vramWrites changing frames changes
+            #:push ((gameFrame gameFrame)) #:invocations (1) #:when animated)
+  (material holding NoVramWrites vramWrites #:invocations (1) #:when (not animated))
   (material finding FindSprites vram registers list #:invocations (1))
   (material selecting SelectLineSprites registers list lines
             #:push ((height pictureHeight)) #:invocations (pictureHeight))
-  (material vdp Vdp vram cram vsram registers list lines picture #:invocations (pictureWidth pictureHeight))
+  (material vdp Vdp vram cram vsram registers list lines vramWrites picture
+            #:invocations (pictureWidth pictureHeight))
   (material showing Show picture (pictureSampler nearest) #:when (not headless))
 
-  (dispatch animate animating #:when animated)
+  (dispatch animateMemory animatingMemory #:when animated)
+  (dispatch animateRegisters animatingRegisters #:when animated)
+  (dispatch hold holding #:when (not animated))
   (dispatch findSprites finding)
   (dispatch selectSprites selecting)
   (dispatch render vdp)

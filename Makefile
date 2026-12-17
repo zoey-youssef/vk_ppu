@@ -63,7 +63,8 @@ $(OUT)/compare_screenshots: tests/compare_screenshots.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) -o $@ $< $(CFLAGS) $(ZGAL_CFLAGS)
 
-# The program that draws the Genesis tests' cases (tests/genesis/planes_test.py and sprites_test.py)
+# The program that draws the Genesis tests' cases (tests/genesis/planes_test.py, sprites_test.py and
+# animation_test.py)
 GENESIS_TEST = tests/genesis/genesis_planes.zgal
 $(eval $(call zgal-program,$(GENESIS_TEST),$(OUT)/genesis_planes,genesis_planes))
 $(eval $(call zgal-web-program,$(GENESIS_TEST),$(OUT)/web/genesis_planes))

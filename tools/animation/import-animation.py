@@ -8,17 +8,18 @@ each frame, named by the recording's frame number: the scene's own frame, then t
 without a gap. Writes <system>/<SCENE>/assets/animation/, which holds only what changes, in the
 layout that the system's README.md ("Animation") describes.
 
-A Genesis, PC Engine or PC Engine CD dump holds the memory as it was at its frame's end (perLine=no;
-a perLine=yes dump is taken only when the game changed nothing while the picture was drawn, so that
-it holds the same), but the game may write some while the picture is drawn. What the picture was
-drawn with is then partly the frame before's. So where a dump doesn't reproduce its own screenshot
-(as tools/dump/check-scene.py redraws it), each write since the frame before is undone if that brings
-the redraw closer, down to part of a tile. Every byte is one that the video chip held in this frame
-or the one before.
+A perLine=yes dump says what each line was drawn with. On Genesis the game may then write VRAM while
+the picture is drawn, which the animation holds line by line, but not the sprite table, colours,
+vertical scrolls or registers. On SNES, whose dumps must be perLine=yes, the registers may change from
+line to line, and the game may write colours while the picture is drawn (an HDMA gradient): the
+animation holds both, and VRAM or OAM writes are refused. On PC Engine and PC Engine CD nothing may
+change while the picture is drawn.
 
-A SNES dump must be perLine=yes: it then says what each line was drawn with, so nothing is undone. The
-registers may change from line to line, and the game may write colours while the picture is drawn (an
-HDMA gradient): the animation holds both. VRAM or OAM writes while it's drawn are refused.
+A perLine=no dump holds the memory as it was at its frame's end, but the game may have written some
+while the picture was drawn. What the picture was drawn with is then partly the frame before's. So
+where such a dump doesn't reproduce its own screenshot (as tools/dump/check-scene.py redraws it), each
+write since the frame before is undone if that brings the redraw closer, down to part of a tile.
+Every byte is one that the video chip held in this frame or the one before.
 
 Frames that still differ, because the animation can't show a change partway down the picture, are
 listed in animation/info.txt with how many pixels do.
@@ -58,8 +59,11 @@ class System:
 
     # The dump's files that the animation is made from, besides those in import_scene.SYSTEMS
     per_line = ()
-    # Whether a dump holds the memory as its frame ended, when some writes may have missed the picture
+    # Whether it takes perLine=no dumps, which hold the memory as the frame ended: some writes may have
+    # missed the picture
     late_writes = True
+    # What it refuses a perLine=yes dump for writing while the picture was drawn
+    refused = "memory"
     # The bits of each channel that are compared with the screenshot, as check-scene.py does
     bits = 0xFF
 
@@ -72,7 +76,10 @@ class System:
 class Genesis(System):
     """What an animation of a Genesis scene holds, and what may be undone in its dumps."""
 
-    blocks = 65536 // BLOCK  # The size of memory() in blocks
+    blocks = (65536 + 128 + 96) // BLOCK  # The size of memory() in blocks
+    per_line = ("line-writes.bin", "vram-writes.bin")
+    refused = "colours or vertical scrolls"
+    most_writes = 256  # While a picture is drawn: the room in genesis/genesis.zgal's VramWrites
     step = 4  # The bytes of a tile's row, the smallest write to VRAM to undo
     # Registers 19 to 23 only start DMA, and the picture doesn't depend on them
     picture_registers = range(19)
@@ -80,18 +87,50 @@ class Genesis(System):
 
     @staticmethod
     def memory(files):
-        """What the animation holds the changing blocks of."""
-        return files["vram.bin"]
+        """What the animation holds the changing blocks of. VSRAM's 80 bytes are filled up to a block."""
+        return files["vram.bin"] + files["cram.bin"] + files["vsram.bin"] + bytes(16)
 
-    @staticmethod
-    def frame(files, first):
-        """The frame's row of frames.bin: its registers, and planes A's and B's vertical scrolls.
-        ValueError if something else changed since `first`, the first frame."""
-        if files["cram.bin"] != first["cram.bin"]:
-            raise ValueError("the colours change, which the animation doesn't hold")
-        if files["vsram.bin"][4:] != first["vsram.bin"][4:]:
-            raise ValueError("the columns' vertical scrolls change, which the animation doesn't hold")
-        return files["registers.bin"] + files["vsram.bin"][:4]
+    @classmethod
+    def vram_writes(cls, files):
+        """The (line, word, value) of VRAM's writes while the picture was drawn: the line is the first
+        one drawn with it. Those after the last line's show nowhere, and are in the next frame's
+        memory. A perLine=no dump has none."""
+        if "line-writes.bin" not in files:
+            return []
+        writes = list(struct.iter_unpack("<4H", files["vram-writes.bin"]))
+        changes = []
+        for line, (_, count, *_) in enumerate(struct.iter_unpack("<4H", files["line-writes.bin"])):
+            if not len(changes) <= count <= len(writes):
+                raise ValueError(f"line-writes.bin's count of VRAM writes on line {line} is wrong")
+            changes += [(line, word, value) for _, _, word, value in writes[len(changes) : count]]
+        if len(changes) > cls.most_writes:
+            raise ValueError(f"the game wrote {len(changes)} words of VRAM while the picture was drawn,"
+                             f" and the animation holds {cls.most_writes} a frame")
+        registers = files["registers.bin"]
+        h40 = registers[12] & 0x81
+        table = (registers[5] & (0x7E if h40 else 0x7F)) << 9
+        if any(table <= word * 2 < table + (640 if h40 else 512) for _, word, _ in changes):
+            raise ValueError("the game wrote the sprite table while the picture was drawn,"
+                             " which the animation doesn't hold")
+        return changes
+
+    @classmethod
+    def frame_files(cls, frames):
+        """frames.bin has each frame's registers, and which of changes.bin are its VRAM writes."""
+        rows, changes = [], []
+        for files in frames:
+            first = len(changes)
+            try:
+                changes += cls.vram_writes(files)
+            except ValueError as error:
+                raise ValueError(f"frame {len(rows) + 1} of the animation: {error}") from None
+            rows.append(files["registers.bin"] + struct.pack("<2I", first, len(changes)))
+        # The renderer can't load an empty file, so without writes there's one that is no frame's
+        changes = changes or [(0, 0, 0)]
+        return {
+            "frames.bin": b"".join(rows),
+            "changes.bin": b"".join(struct.pack("<3H", *change) for change in changes),
+        }
 
 
 class PcEngine(System):
@@ -127,6 +166,7 @@ class Snes(System):
 
     blocks = (65536 + 512 + 544) // BLOCK
     per_line = ("line-writes.bin", "cgram-writes.bin")
+    refused = "VRAM or OAM"
     late_writes = False
     bits = check_scene.SYSTEMS["SNES"][2]
     draw = staticmethod(check_scene.snes)
@@ -221,8 +261,8 @@ def read_frame(directory, number, console):
     # so nothing may change while the picture is drawn but what the system's per_line files say
     allowed = ("line-writes.bin", *system.per_line)
     if any(files[name] for name in sizes if name.endswith("-writes.bin") and name not in allowed):
-        raise ValueError(f"{directory}: the game wrote memory while the picture was drawn (perLine=yes),"
-                         " which the animation doesn't hold yet")
+        raise ValueError(f"{directory}: the game wrote {system.refused} while the picture was drawn"
+                         " (perLine=yes), which the animation doesn't hold")
     if "line-registers.bin" in files:
         rows = files.pop("line-registers.bin")
         width = import_scene.number(keys, "rowBytes")
@@ -325,7 +365,8 @@ def drawn_frame(job):
     files, screenshot, _ = read_frame(dumps / str(number), number, console)
     system = SYSTEMS[console]
     try:
-        if number == first or not system.late_writes:
+        # A dump that says what each line was drawn with has nothing to undo
+        if number == first or "line-writes.bin" in files:
             return files, len(different(system, files, screenshot))
         before = read_frame(dumps / str(number - 1), number - 1, console)[0]
         return as_drawn(system, before, files, screenshot)
@@ -389,7 +430,7 @@ def import_animation(scene, dumps, root):
                 raise ValueError(f"{dumps / str(number)}: its {key} isn't the scene's")
         if Path(keys.get("recording", "")).name != scene_info["recording"]:
             raise ValueError(f"{dumps / str(number)}: not from the scene's recording")
-    names = (*import_scene.SYSTEMS[console][1], *SYSTEMS[console].per_line)
+    names = read_frame(dumps / str(first), first, console)[0]
     if any((assets / name).read_bytes() != (dumps / str(first) / name).read_bytes() for name in names):
         raise ValueError(f"{dumps / str(first)} isn't the scene's dump")
 

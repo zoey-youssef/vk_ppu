@@ -17,8 +17,10 @@ A frame is three passes:
    sprites, then the same layers' pixels with priority. Where sprites overlap, the first one in the
    list that is opaque there is the sprites' pixel, even if a later one has priority.
 
-An animated scene has a pass before these, `Animate`, which writes the game frame's memory
-([Animation](#animation)).
+`Vdp` draws each line with the writes to VRAM that the game had made by then, on top of the memory the
+picture started with. An animated scene has two passes before these, `AnimateMemory` and
+`AnimateRegisters`, which put the game frame's memory, registers and VRAM writes in place
+([Animation](#animation)). A dump drawn on its own has no such writes.
 
 The reference for how the hardware behaves is Genesis Plus GX, whose pictures the scenes must match.
 
@@ -48,19 +50,22 @@ reads as they are:
 
 | File | Contents |
 |---|---|
-| `blocks.bin` | The number of frames and of VRAM's changing blocks of 32 bytes (32 bits each), then the blocks' numbers (2048 of 16 bits, of which the first ones are used) |
+| `blocks.bin` | The number of frames and of changing blocks of 32 bytes (32 bits each), then the blocks' numbers, through VRAM, then CRAM, then VSRAM (2056 of 16 bits, of which the first ones are used) |
 | `contents.bin` | Every different 32 bytes that those blocks hold |
 | `picks.bin` | For each frame, which of `contents.bin` each changing block holds (16 bits each) |
-| `frames.bin` | For each frame, the 24 registers and the first 4 bytes of VSRAM: planes A's and B's scrolls |
+| `frames.bin` | For each frame, the 24 registers, and the first of `changes.bin` that is the frame's and the first after it that isn't (32 bits each) |
+| `changes.bin` | The frames' writes to VRAM while their pictures were drawn, in the order made: the first line drawn with it, the word's number and its value (16 bits each). Without any, one that no frame uses, as ZGAL can't load an empty file |
 | `info.txt` | The recording, its frames, and which frames (from 1) differ from the emulator's picture, as `frame:pixels` |
 
-`Animate` writes all of a frame's blocks, registers and scrolls, so no frame depends on the one drawn
-before. Colours and column scrolls that change aren't supported, as no scene needs them.
+The two passes write all of a frame's blocks, registers and writes, so no frame depends on the one
+drawn before.
 
-Truxton also writes VRAM and registers while the picture is drawn, so the memory at a frame's end isn't
-always what its picture was drawn with. Where a dump doesn't reproduce its own picture, the import
-undoes the writes that came too late for it. 326 of the 360 frames then match the emulator exactly.
-The others show memory that changed partway down the picture, which one set of memory can't:
+Truxton's dumps are from before the harness's cores logged what each line was drawn with
+(`perLine=no`), and hold the memory at a frame's end. The game writes VRAM and registers while the
+picture is drawn, so that isn't always what the picture was drawn with. Where a dump doesn't reproduce
+its own picture, the import undoes the writes that came too late for it. 326 of the 360 frames then
+match the emulator exactly. The others show memory that changed partway down the picture, which the
+dumps don't hold:
 
 - `truxton_base`: 13 frames, by 32 of the 71680 pixels at most. In 12, two sprites share a tile that
   changed between them; the other differs in the score's digits.
@@ -75,11 +80,10 @@ for f in $(seq 1125 1244); do gth dump DATA_DIR RECORDING --frame $f --out DUMPS
 tools/animation/import-animation.py truxton_fortress DUMPS_DIR
 ```
 
-The game harness's cores now dump `perLine=yes` frames, and the import takes one only when the game
-wrote no memory while its picture was drawn (its `*-writes.bin` files are empty) and every line's
-registers are `registers.bin`'s. It refuses the others, so frames with late writes like the ones above
-can't be animated from new dumps until it learns them
-([tools/dump/README.md](../tools/dump/README.md), "`gth dump`").
+The game harness's cores now dump `perLine=yes` frames, which say what was written while the picture
+was drawn, so nothing is undone ([tools/dump/README.md](../tools/dump/README.md), "`gth dump`"). The
+import takes up to 256 words of VRAM a frame, which `changes.bin` holds. It refuses a frame that writes
+the sprite table, colours or vertical scrolls while its picture is drawn, or changes a register.
 
 The files grow with the number of frames: 120 take 50 to 115 KB.
 
@@ -105,8 +109,9 @@ The files grow with the number of frames: 120 take 50 to 115 KB.
 ## Not supported
 
 - Shadow and highlight (register 12 bit 3), which no scene turns on.
-- Register, scroll or colour changes partway through a frame: the whole frame uses one set of values.
-  Only some frames of `truxton_lightning`'s animation need more ([Animation](#animation)).
+- Changes to registers, colours, vertical scrolls or the sprite table partway through a frame: the whole
+  frame uses one set of values. Only some frames of `truxton_lightning`'s animation need more
+  ([Animation](#animation)). VRAM writes partway through are drawn only in animations.
 - The display turned off, the left column blanked, reduced colours (register 0 bit 2 clear),
   interlace, mode 4 (Master System) and 128 KB of VRAM: those register bits are ignored.
 - The invalid plane sizes (64 x 128 cells and larger, or either size field set to 2).
@@ -124,7 +129,9 @@ The files grow with the number of frames: 120 take 50 to 115 KB.
   limits, masking, and the list's links. Masking on the first line, which that redraw leaves out, is
   checked against a second redraw without the sprites it hides. The expected and received pictures
   are in `build/screenshots/genesis_planes` (`build/screenshots-web` for the web).
-- `tests/genesis/animation_test.py` draws frames of each scene's animation, some after it starts again,
-  and compares each with the same redraw of the memory that `assets/animation` holds for it.
+- `tests/genesis/animation_test.py` draws made-up animations of random memory, whose frames differ in
+  colours, scrolls and registers and write all over VRAM while they are drawn, then frames of each
+  scene's animation: some after it starts again, and all that write VRAM while they are drawn. It
+  compares each with the same redraw of the memory and writes that `assets/animation` holds for it.
 
 `make test-tools` tests `import-animation.py` on made-up dumps.

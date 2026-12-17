@@ -96,7 +96,7 @@ def copy(files):
     return {name: bytearray(data) for name, data in files.items()}
 
 
-def unpack(out, index, total=2048, size=28):
+def unpack(out, index, total=2056, size=32):
     """(changing blocks by number, its row of frames.bin) of a frame, from the files written. `total`
     is how many blocks the system has, and `size` the bytes of a row."""
     blocks = (out / "blocks.bin").read_bytes()
@@ -160,17 +160,28 @@ class ImportGenesis(Case):
         first, second, third = memory(), memory(), memory()
         second["vram.bin"][0x401 * 32 : 0x402 * 32] = tile(5)
         second["registers.bin"][7] = 3
+        second["cram.bin"] = second["cram.bin"][:34] + b"\x0e\x0e" + second["cram.bin"][36:]
         third["vsram.bin"][0:4] = b"\x00\x02\x01\x03"
+        third["vsram.bin"][78:80] = b"\x00\x09"  # The last column's
         self.write([first, second, third])
         _, size, count, differing = self.imports()
         self.assertEqual((count, differing), (3, []))
         for i, files in enumerate((first, second, third)):
             blocks, frame = unpack(self.out, i)
-            # Only the tile that changes is stored, in every frame
-            self.assertEqual(blocks, {0x401: bytes(files["vram.bin"][0x401 * 32 : 0x402 * 32])})
-            self.assertEqual(frame, files["registers.bin"] + files["vsram.bin"][:4])
-        # Two contents: the third frame's is the first's
-        self.assertEqual((self.out / "contents.bin").stat().st_size, 64)
+            # Only the blocks that change are stored, in every frame: the tile, a palette, and the
+            # first and last columns' scrolls, whose block VSRAM only half fills
+            expected = {
+                0x401: files["vram.bin"][0x401 * 32 : 0x402 * 32],
+                2048 + 1: files["cram.bin"][32:64],
+                2052: files["vsram.bin"][:32],
+                2054: files["vsram.bin"][64:] + bytes(16),
+            }
+            self.assertEqual(blocks, {at: bytes(data) for at, data in expected.items()})
+            self.assertEqual(frame, files["registers.bin"] + bytes(8))  # No writes
+        # Seven contents: two each, but the scrolls' two blocks start the same (empty)
+        self.assertEqual((self.out / "contents.bin").stat().st_size, 7 * 32)
+        # A file can't be empty, so it has a write that is no frame's
+        self.assertEqual((self.out / "changes.bin").read_bytes(), bytes(6))
         self.assertEqual(size, sum(path.stat().st_size for path in self.out.glob("*.bin")))
         self.assertEqual(
             (self.out / "info.txt").read_text(),
@@ -215,17 +226,6 @@ class ImportGenesis(Case):
         self.assertEqual(self.imports()[3], [f"2:{24 * WIDTH}"])
         self.assertIn(f"differentPixels=2:{24 * WIDTH}\n", (self.out / "info.txt").read_text())
 
-    def test_refuses_what_it_cannot_hold(self):
-        for name, at, reason in (
-            ("cram.bin", 3, "colours change"),
-            ("vsram.bin", 5, "columns' vertical scrolls change"),
-        ):
-            with self.subTest(name):
-                second = copy(memory())
-                second[name][at] ^= 2
-                self.write([memory(), second])
-                self.refuses(reason)
-
     def test_refuses_other_dumps(self):
         self.write([memory(), memory(), memory()])
         path = self.dumps / str(FIRST + 1) / "info.txt"
@@ -246,30 +246,105 @@ class ImportGenesis(Case):
         (self.assets / "cram.bin").write_bytes(bytes(128))
         self.refuses("isn't the scene's dump")
 
-    def test_takes_per_line_dumps_that_change_nothing(self):
-        """A perLine=yes dump holds the display's start: the same as the frame's end only when the
-        writes files are empty and every line's registers are registers.bin."""
-        self.write([memory(), memory()])
-        dump = self.dumps / str(FIRST + 1)
-        info = (dump / "info.txt").read_text()
-        rows = b"".join(bytes(b for r in memory()["registers.bin"] for b in (r, 0)) + bytes(16)
-                        for _ in range(HEIGHT))
-        per_line = {"line-registers.bin": rows, "line-writes.bin": bytes(8 * HEIGHT),
-                    "palette-writes.bin": b"", "vram-writes.bin": b"", "vsram-writes.bin": b""}
-        for name, data in per_line.items():
-            (dump / name).write_bytes(data)
-        counts = "rows=224\nrowBytes=64\npaletteWrites={}\nvramWrites=0\nvsramWrites=0\nperLine=yes\n"
-        (dump / "info.txt").write_text(info.replace("perLine=no\n", counts.format(0)))
+    def per_line(self, frames, **memories):
+        """Writes the frames as perLine=yes dumps. `memories` are lists of the (line, word, value) written
+        while the second frame's picture was drawn: palette, vram or vsram. Each shows from its line on,
+        or nowhere if that's past the picture."""
+        dumps = []
+        for i, files in enumerate(frames):
+            written = {name: (memories.get(name, []) if i == 1 else []) for name in ("palette", "vram", "vsram")}
+            counts = [[sum(line <= y for line, _, _ in writes) for writes in written.values()] for y in range(HEIGHT)]
+            row = bytes(b for value in files["registers.bin"] for b in (value, 0)) + bytes(16)
+            per_line = {f"{name}-writes.bin": b"".join(words(line, 0, word, value) for line, word, value in writes)
+                        for name, writes in written.items()}
+            per_line["line-writes.bin"] = b"".join(words(*count, count[1]) for count in counts)
+            per_line["line-registers.bin"] = row * HEIGHT
+            dumps.append({**files, **per_line})
+        self.write(dumps)
+        for i in range(len(frames)):
+            path = self.dumps / str(FIRST + i) / "info.txt"
+            sizes = "".join(f"{name}Writes={len(dumps[i][f'{name}-writes.bin']) // 8}\n"
+                            for name in ("palette", "vram", "vsram"))
+            info = path.read_text().replace("perLine=no\n", f"rows=224\nrowBytes=64\n{sizes}perLine=yes\n")
+            path.write_text(info)
+        return dumps
+
+    def test_holds_vram_writes_by_line(self):
+        """Tile 2, in the fourth row of cells, changes while its rows are drawn. Its last row changes
+        again after the picture, which is the next frame's."""
+        first, second, third = memory(), memory(), memory()
+        last = 0x402 * 16 + 15
+        third["vram.bin"][last * 2 : last * 2 + 2] = b"\x66\x66"
+        writes = [(26, 0x402 * 16 + n, 0x5555) for n in range(8, 16)] + [(27, last, 0x3333)]
+        self.per_line([first, second, third], vram=[*writes, (HEIGHT, last, 0x6666)])
+        self.assertEqual(self.imports()[2:], (3, []))
+        changes = (self.out / "changes.bin").read_bytes()
+        self.assertEqual(changes, b"".join(words(*write) for write in writes))
+        ranges = [struct.unpack("<2I", unpack(self.out, i)[1][24:]) for i in range(3)]
+        self.assertEqual(ranges, [(0, 0), (0, 9), (9, 9)])
+        # The memory is the picture's start, with nothing written yet
+        self.assertEqual([unpack(self.out, i)[0][0x402][-2:] for i in range(3)], [b"\x22\x22"] * 2 + [b"\x66\x66"])
+
+    def test_a_per_line_dump_is_never_mended(self):
+        """Its picture doesn't follow from its memory, and though the frame before's would fit, it says
+        what was drawn: the difference is reported."""
+        first, second = memory(), memory()
+        second["vram.bin"][0x401 * 32 : 0x402 * 32] = tile(5)
+        self.per_line([first, second])
+        write_png(self.dumps / str(FIRST + 1) / "screenshot.png", WIDTH, HEIGHT, self.draw(first))
+        self.assertEqual(self.imports()[3], [f"2:{8 * WIDTH}"])
+        self.assertEqual(unpack(self.out, 1)[0], {0x401: tile(5)})
+
+    def test_refuses_what_it_cannot_hold(self):
+        sprite = SPRITES // 2 + 255  # The last word of the sprite table in H32
+        many = [(100, 0x401 * 16 + n % 16, n) for n in range(257)]
+        for memories, reason in (
+            ({"palette": [(100, 1, 0x00E)]}, "wrote colours or vertical scrolls while the picture was drawn"),
+            ({"vsram": [(100, 1, 3)]}, "wrote colours or vertical scrolls while the picture was drawn"),
+            ({"vram": [(100, sprite, 3)]}, "frame 2 of the animation: the game wrote the sprite table"),
+            ({"vram": many}, "wrote 257 words of VRAM while the picture was drawn, .* holds 256"),
+        ):
+            with self.subTest(reason=reason, memories=list(memories)):
+                self.per_line([memory(), memory()], **memories)
+                self.refuses(reason)
+        # One word after the table, and as many writes as there's room for
+        self.per_line([memory(), memory()], vram=[(100, sprite + 1, 3), *many[:255]])
         self.assertEqual(self.imports()[2:], (2, []))
-        shutil.rmtree(self.out)
-        changed = bytearray(rows)
-        changed[100 * 64 + 7 * 2] = 3
-        (dump / "line-registers.bin").write_bytes(changed)
+
+    def test_refuses_the_whole_sprite_table_in_h40(self):
+        """H40's table has 80 sprites, where H32's has 64, and starts at a multiple of 1024 bytes."""
+        files = memory()
+        files["registers.bin"][12] = 0x81
+        files["registers.bin"][5] |= 1  # Which H40 ignores
+        files["line-writes.bin"] = words(0, 1, 0, 1) * HEIGHT
+        table = SPRITES // 2
+        for word, refused in ((table - 1, False), (table, True), (table + 319, True), (table + 320, False)):
+            with self.subTest(word=word - table):
+                files["vram-writes.bin"] = words(0, 0, word, 3)
+                if refused:
+                    with self.assertRaisesRegex(ValueError, "wrote the sprite table"):
+                        tool.Genesis.vram_writes(files)
+                else:
+                    self.assertEqual(tool.Genesis.vram_writes(files), [(0, word, 3)])
+
+    def test_refuses_wrong_counts_of_vram_writes(self):
+        self.per_line([memory(), memory()], vram=[(1, 0x401 * 16, 3)])
+        path = self.dumps / str(FIRST + 1) / "line-writes.bin"
+        path.write_bytes(words(0, 0, 0, 0) + words(0, 1, 0, 1) + bytes(222 * 8))
+        self.refuses("frame 2 of the animation: line-writes.bin's count of VRAM writes on line 2 is wrong")
+        # More than there are
+        path.write_bytes(words(0, 2, 0, 2) * HEIGHT)
+        self.refuses("counts more writes than vram-writes.bin has")
+        files = {**memory(), "vram-writes.bin": words(0, 0, 1, 3), "line-writes.bin": words(0, 2, 0, 2) * HEIGHT}
+        with self.assertRaisesRegex(ValueError, "count of VRAM writes on line 0 is wrong"):
+            tool.Genesis.vram_writes(files)
+
+    def test_refuses_registers_that_change_down_the_picture(self):
+        dumps = self.per_line([memory(), memory()])
+        rows = bytearray(dumps[1]["line-registers.bin"])
+        rows[100 * 64 + 7 * 2] = 3
+        (self.dumps / str(FIRST + 1) / "line-registers.bin").write_bytes(rows)
         self.refuses("the registers change while the picture is drawn")
-        (dump / "line-registers.bin").write_bytes(rows)
-        (dump / "palette-writes.bin").write_bytes(words(100, 0, 1, 0x00E))
-        (dump / "info.txt").write_text(info.replace("perLine=no\n", counts.format(1)))
-        self.refuses("wrote memory while the picture was drawn")
 
     def test_reads_the_version_that_scenes_do(self):
         self.write([memory(), memory()])
@@ -524,8 +599,8 @@ class ImportSnes(Case):
         still = snes_memory()
         still["vram.bin"][0x101 * 32 : 0x102 * 32] = snes_tile(5)
         for name, files, reason in (
-            ("VRAM writes", vram, "wrote memory while the picture was drawn"),
-            ("OAM writes", oam, "wrote memory while the picture was drawn"),
+            ("VRAM writes", vram, "wrote VRAM or OAM while the picture was drawn"),
+            ("OAM writes", oam, "wrote VRAM or OAM while the picture was drawn"),
             ("counts that go down", fewer, "counts fewer colour writes on line 2"),
             ("the same memory", same, "VRAM, CGRAM and OAM never change"),
             ("the same registers", still, "changes.bin would be empty"),

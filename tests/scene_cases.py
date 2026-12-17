@@ -68,17 +68,18 @@ def changing_blocks(assets, index):
         yield block, contents[pick * 32 : pick * 32 + 32]
 
 
-def run_animation(system, frame_files, draw, width, height, compare, kind):
+def run_animation(system, frame_files, draw, width, height, compare, kind, more_frames=lambda assets: ()):
     """Draws frames of the animation (assets/animation) of each of the system's scenes with the
     scene's program, with validation, and compares each exactly with draw(frame_files(assets, index)),
-    the redraw of the memory that the animation holds for frame `index` (from 0). Returns the exit
-    status."""
+    the redraw of the memory that the animation holds for frame `index` (from 0). more_frames(assets)
+    are frames (from 1) to draw besides the ones it picks. Returns the exit status."""
     failed, total = [], 0
     for animation in sorted(Path(system).glob("*/assets/animation")):
         assets, scene = animation.parent, animation.parents[1].name
         (count,) = struct.unpack_from("<I", (animation / "blocks.bin").read_bytes())
         # Frames that the screenshot tests don't capture: the last ones are after it starts again
         frames = [count // 6, count // 3 + 1, count, count + 1, count + 2, count + count // 5]
+        frames = sorted({*frames, *more_frames(assets)})
         out = Path("build/screenshots-web" if kind == "web" else "build/screenshots")
         received, expected = (out / f"{system}_animation" / scene / d for d in ("received", "expected"))
         for path in received.glob("*.png"):
