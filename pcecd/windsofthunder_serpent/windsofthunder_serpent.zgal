@@ -1,0 +1,15 @@
+;; Winds of Thunder: the attract mode's demo, with a sand serpent, from the harness's dumps of 291 frames
+;; in a row (assets/animation/info.txt names the recording and the frames).
+;;
+;;     windsofthunder_serpent
+;;         in a window
+;;     windsofthunder_serpent --capture-frames 1,2,60 --capture DIR
+;;         those frames headless, as DIR/<frame>.png
+
+(import "../../pce/scene.zgal")
+
+(main PceScene
+  (about "Winds of Thunder's serpent on a PC Engine VDC written as a compute shader")
+  (window "windsofthunder_serpent" 256 242)
+  (timestep #:max 1/30 #:fixed 1/60)
+  (capture captured))

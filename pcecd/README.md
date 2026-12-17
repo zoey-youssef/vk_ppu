@@ -14,9 +14,15 @@ starts again from the first. Every frame matches the emulator's picture exactly.
 | Scene | Frames | What it shows |
 |---|---|---|
 | `windsofthunder_army` | 950 (16 seconds) | The intro of Winds of Thunder: a pan down a tower in the clouds to the army at its foot. It ends in a fade to black, then starts again |
+| `windsofthunder_serpent` | 291 (4.9 seconds) | The stage that the attract mode plays by itself: a sand serpent crosses the screen. It starts again with a cut |
 
 - The army's picture is taller than the 512 lines of the tile map, so the pan draws its upper part
   with sprites, which move with the background.
+- The serpent's stage splits the picture into six strips of lines, each with its own scroll: the status
+  bar, which stands still and has its sprites turned off, three of mountains and palaces that move at
+  about 1/16, 1/8 and 1/4 of a pixel a frame, the sand, and the dunes in front at 1/2. The serpent's
+  body is background too, drawn into the sand's strip, which scrolls as it walks. Its neck and head, the
+  spikes of its back and everything that flies are sprites.
 
 The game writes VRAM while the picture is drawn, nearly always its copy of the sprite table, which the
 VDC takes after the picture. So the dumps have writes in mid-picture, but none of them shows.

@@ -15,7 +15,8 @@ and the game's clock (`gameFrameDue`, `clockAfterFrame`).
 - [Genesis](genesis/README.md): `musha_floor`, `gleylancer_asteroids`, `truxton_fortress`,
   `truxton_base`, `truxton_lightning`
 - [PC Engine](pce/README.md): `gunhed_fortress`, `gunhed_towers`, `gunhed_boss`
-- [PC Engine CD](pcecd/README.md), drawn by the PC Engine's PPU: `windsofthunder_army`
+- [PC Engine CD](pcecd/README.md), drawn by the PC Engine's PPU: `windsofthunder_army`,
+  `windsofthunder_serpent`
 - [SNES](snes/README.md): `dkc_jungle`, `fzero_mute_city`
 
 # Building and running

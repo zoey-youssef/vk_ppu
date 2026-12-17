@@ -90,8 +90,8 @@ The files grow with the number of frames: 120 of Gunhed's take 69 to 77 KB, most
 - The limit on a line's sprites: 16 columns of 16 pixels. A 32-pixel sprite is two, so the limit can
   leave only its left half. Sprites beside the display count too.
 - Horizontal and vertical scroll, the background and the sprites turned on or off, and the tile map's
-  size, each taken from the line's own row of registers. The committed scenes have one set of
-  registers for the whole picture, so only made-up cases test changes between its lines.
+  size, each taken from the line's own row of registers. Gunhed's scenes have one set of registers
+  for the whole frame, and `windsofthunder_serpent` scrolls in strips.
 - The display's width (HDW). A display narrower than the picture is centred in it, and the border's
   colour surrounds the display.
 - Pictures 242 lines high, of the width given to `PceGraph`: the scenes' app, `PceScene`, gives 256

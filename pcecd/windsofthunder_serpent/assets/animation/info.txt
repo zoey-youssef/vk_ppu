@@ -1,0 +1,3 @@
+recording=winds-of-thunder-20261217T031730Z-59851-0000.gthrec
+frames=13000-13290
+differentPixels=
