@@ -1,0 +1,3 @@
+recording=gley-lancer-20261217T021018Z-62283-0007.gthrec
+frames=4010-4369
+differentPixels=

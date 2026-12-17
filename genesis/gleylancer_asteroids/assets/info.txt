@@ -1,0 +1,17 @@
+formatVersion=2
+console=Genesis
+core=genesis_plus_gx
+libraryVersion=v1.7.4 9607ddf
+pin=9607ddf1d3802e26d036a5591607016d33cadf19
+recording=gley-lancer-20261217T021018Z-62283-0007.gthrec
+coreOptions=
+pictureOptions=genesis_plus_gx_blargg_ntsc_filter=disabled,genesis_plus_gx_enhanced_vscroll=disabled,genesis_plus_gx_enhanced_vscroll_limit=8,genesis_plus_gx_gun_cursor=disabled,genesis_plus_gx_lcd_filter=disabled,genesis_plus_gx_left_border=disabled,genesis_plus_gx_no_sprite_limit=disabled,genesis_plus_gx_overscan=disabled,genesis_plus_gx_render=single field
+frame=4010
+width=320
+height=224
+rows=224
+rowBytes=64
+paletteWrites=0
+vramWrites=0
+vsramWrites=0
+perLine=yes

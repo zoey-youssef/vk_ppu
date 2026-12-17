@@ -27,8 +27,8 @@ The reference for how the hardware behaves is Genesis Plus GX, whose pictures th
 ## Scenes
 
 Listed in `genesis/games.mk`. A scene is a frame of a game, whose dump is in `genesis/<scene>/assets`,
-and the frames after it, in `assets/animation`. Its program, `genesis/<scene>/<scene>.zgal`, runs
-the `GenesisScene` app of `genesis/scene.zgal`: `GenesisGraph` at the picture's size, and the game's clock.
+and the frames after it, in `assets/animation`. Its program, `genesis/<scene>/<scene>.zgal`, runs the
+`GenesisScene` app of `genesis/scene.zgal`: `GenesisGraph` at the picture's size, and the game's clock.
 After the last frame it starts again from the first, with a visible jump.
 
 - `musha_floor`: MUSHA's floor (660 frames, 11 seconds), plane B, falls away slab by slab. The game
@@ -37,6 +37,10 @@ After the last frame it starts again from the first, with a visible jump.
   floor has gone, the ravine scrolls by, each of its 20 columns of 16 pixels vertically at its own speed:
   those at the sides as fast as what's left of the floor, and the middle ones a tenth of that, which
   makes it look deep. The status lines at the top are the window.
+- `gleylancer_asteroids`: the asteroid field that opens Gley Lancer (360 frames, 6 seconds), where two
+  carriers arrive and one is shot down. The game scrolls the field, plane B, horizontally line by line,
+  fastest at the top and bottom and slowest in the middle, and changes colours every frame. The status
+  bar is the window.
 
 Truxton's level is planes A and B scrolled as a whole, and the status column on the right is the
 window. Its scenes are 120 frames, 2 seconds, each:
@@ -67,9 +71,9 @@ reads as they are:
 The two passes write all of a frame's blocks, registers and writes, so no frame depends on the one
 drawn before.
 
-`musha_floor` is animated from dumps that say what each line was drawn with (`perLine=yes`), and all its
-frames match the emulator's exactly. 4 of them need VRAM writes line by line: a slab is erased while the
-picture is partway down it.
+`musha_floor` and `gleylancer_asteroids` are animated from dumps that say what each line was drawn with
+(`perLine=yes`), and all their frames match the emulator's exactly. 4 of `musha_floor`'s need VRAM
+writes line by line: a slab is erased while the picture is partway down it.
 
 Truxton's dumps are from before the harness's cores logged what each line was drawn with
 (`perLine=no`), and hold the memory at a frame's end. The game writes VRAM and registers while the
@@ -96,8 +100,8 @@ was drawn, so nothing is undone ([tools/dump/README.md](../tools/dump/README.md)
 import takes up to 256 words of VRAM a frame, which `changes.bin` holds. It refuses a frame that writes
 the sprite table, colours or vertical scrolls while its picture is drawn, or changes a register.
 
-The files grow with the number of frames: 120 of Truxton take 50 to 115 KB, and the 660 of
-`musha_floor` 285 KB.
+The files grow with the number of frames: 120 of Truxton take 50 to 115 KB, the 660 of
+`musha_floor` 285 KB, and the 360 of `gleylancer_asteroids`, with a scroll for every line, 268 KB.
 
 ## Supported
 

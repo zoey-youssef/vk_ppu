@@ -1,0 +1,13 @@
+;; Gley Lancer: the asteroid field that opens the game, from the harness's dumps of 360 frames in a row
+;; (assets/animation/info.txt names the recording and the frames).
+;;
+;;     gleylancer_asteroids                                            in a window
+;;     gleylancer_asteroids --capture-frames 1,60,300 --capture DIR    those frames headless, as DIR/<frame>.png
+
+(import "../scene.zgal")
+
+(main GenesisScene
+  (about "Gley Lancer's asteroid field on a Genesis VDP written as a compute shader")
+  (window "gleylancer_asteroids" 320 224)
+  (timestep #:max 1/30 #:fixed 1/60)
+  (capture captured))
