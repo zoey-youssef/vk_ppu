@@ -22,20 +22,21 @@ Its colours are already sRGB, so they're stored in the picture as they are.
 
 ## Scenes
 
-Listed in `pce/games.mk`. A scene is a frame of a game, whose dump is in `pce/<scene>/assets`, and the
-119 frames after it, in `assets/animation`. Its program, `pce/<scene>/<scene>.zgal`, runs the `PceScene`
-app of `pce/scene.zgal`: `PceGraph` at the picture's width, and the game's clock. After the last frame
-it starts again from the first, with a visible jump.
+The PC Engine CD's scenes, which this renderer draws too, are in [pcecd/](../pcecd/README.md). The
+HuCards' are listed in `pce/games.mk`. A scene is a frame of a game, whose dump is in
+`pce/<scene>/assets`, and the 119 frames after it, in `assets/animation`. Its program,
+`pce/<scene>/<scene>.zgal`, runs the `PceScene` app of `pce/scene.zgal`: `PceGraph` at the picture's
+width, and the game's clock. After the last frame it starts again from the first, with a visible jump.
 
 - `gunhed_fortress`, `gunhed_towers`: Gunhed's levels, whose scenery is the background.
 - `gunhed_boss`: a Gunhed boss. It's made of sprites over a background of stars.
 
 ## Animation
 
-All three scenes are animated from dumps of the game's own frames, none by hand. Between frames Gunhed
-scrolls the background, moves its sprites, cycles a few colours, and redraws tiles and parts of the
-tile map. The dumps hold all of it, so every frame can be checked against the emulator's picture: all
-360 match it exactly.
+Gunhed's three scenes are animated from dumps of the game's own frames, none by hand. Between frames
+Gunhed scrolls the background, moves its sprites, cycles a few colours, and redraws tiles and parts of
+the tile map. The dumps hold all of it, so every frame can be checked against the emulator's picture:
+all 360 match it exactly.
 
 | Scene | What changes |
 |---|---|
@@ -77,7 +78,7 @@ the memory as the picture started. It refuses the others, so frames with late wr
 can't be animated from new dumps until it learns them ([tools/dump/README.md](../tools/dump/README.md),
 "`gth dump`").
 
-The files grow with the number of frames: 120 take 69 to 77 KB, most of it the SAT.
+The files grow with the number of frames: 120 of Gunhed's take 69 to 77 KB, most of it the SAT.
 
 ## Supported
 
@@ -89,13 +90,13 @@ The files grow with the number of frames: 120 take 69 to 77 KB, most of it the S
 - The limit on a line's sprites: 16 columns of 16 pixels. A 32-pixel sprite is two, so the limit can
   leave only its left half. Sprites beside the display count too.
 - Horizontal and vertical scroll, the background and the sprites turned on or off, and the tile map's
-  size, each taken from the line's own row of registers. Gunhed's scenes have one set of
-  registers for the whole frame (`perLine=no`), so only made-up cases test changes between lines.
+  size, each taken from the line's own row of registers. The committed scenes have one set of
+  registers for the whole picture, so only made-up cases test changes between its lines.
 - The display's width (HDW). A display narrower than the picture is centred in it, and the border's
   colour surrounds the display.
-- Pictures 242 lines high, of the width the scene's program gives: 256 pixels at the 5.37 MHz dot
-  clock. At 7.16 MHz it's 352 in Beetle PCE Fast, and so in `gth dump`'s dumps, but 341 in Mesen's;
-  at 10.74 MHz it's 512. Those widths are tested only with made-up cases.
+- Pictures 242 lines high, of the width given to `PceGraph`: the scenes' app, `PceScene`, gives 256
+  pixels at the 5.37 MHz dot clock. At 7.16 MHz it's 352 in Beetle PCE Fast, and so in `gth dump`'s
+  dumps, but 341 in Mesen's; at 10.74 MHz it's 512. Those widths are tested only with made-up cases.
 
 ## Not supported
 
@@ -123,12 +124,12 @@ The emulator isn't exact, and this follows it, not the hardware, where they diff
 
 ## Tests
 
-`make test` and `make test-web` check every pixel of the pictures, against the emulator and a redraw
-on the CPU:
+`make test` and `make test-web` check every pixel of the pictures, the PC Engine CD's scenes too, against
+the emulator and a redraw on the CPU:
 
 - Each scene's frame 1 against the emulator's picture (`tests/reference/<scene>.png`).
-- `tests/pce/background_test.py` draws the scenes without their sprites, and random memory under each
-  tile map size, with scrolls that change every line, lines with layers off, and several display
+- `tests/pce/background_test.py` draws Gunhed's scenes without their sprites, and random memory under
+  each tile map size, with scrolls that change every line, lines with layers off, and several display
   widths, and compares each with `tools/dump/check-scene.py`'s redraw on the CPU. The expected and
   received pictures are in `build/screenshots/pce_background` (`build/screenshots-web` for the web).
 - `tests/pce/sprites_test.py` does the same for made-up sprite tables: every size and flip, priorities,

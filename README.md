@@ -1,32 +1,34 @@
 # Vulkan PPU
 
-Implementation of retro picture processing units (the NES, the Genesis, and the PC Engine) implemented as Vulkan compute pipelines.
+Implementation of retro picture processing units (the NES, the Genesis, and the PC Engine with its CD games) implemented as Vulkan compute pipelines.
 
 Everything is written in ZGAL, the shader and render graph language of [zgal](https://github.com/zoey-youssef/zgal), my Vulkan library (a submodule in `external/zgal`): each system's PPU and each game's program (`<game>/<game>.zgal`, or `<system>/<scene>/<scene>.zgal`), whose C++ and shaders the build generates. There's no C++ of its own.
 
 # Systems
 
-Each system's PPU is its own (`<system>/<system>.zgal`), with a README of how it works and what it
-supports. They import what they share from `common/ppu.zgal`: showing the picture on the screen
-(`Show`), storing a colour into the picture (`pictureColor`, `rgb565Color`) and the game's clock
-(`gameFrameDue`, `clockAfterFrame`).
+Each system's PPU is its own (`<system>/<system>.zgal`, except the PC Engine CD's), with a README of
+how it works and what it supports. They import what they share from `common/ppu.zgal`: showing the
+picture on the screen (`Show`), storing a colour into the picture (`pictureColor`, `rgb565Color`)
+and the game's clock (`gameFrameDue`, `clockAfterFrame`).
 
 - [NES](nes/README.md): `smb3`, `batman`
 - [Genesis](genesis/README.md): `musha_floor`, `gleylancer_asteroids`, `truxton_fortress`,
   `truxton_base`, `truxton_lightning`
 - [PC Engine](pce/README.md): `gunhed_fortress`, `gunhed_towers`, `gunhed_boss`
+- [PC Engine CD](pcecd/README.md), drawn by the PC Engine's PPU: `windsofthunder_army`
 - [SNES](snes/README.md): `dkc_jungle`, `fzero_mute_city`
 
 # Building and running
 
 The games' memory dumps, taken from an emulator, are in `<game>/assets` (each system's README lists its files). Each system lists its games in `<system>/games.mk` (`GAMES += ...`), which the Makefile includes, and a new game's dumps in `<game>/assets` are committed like these (`.gitignore` ignores other `.bin` files). Building needs what zgal does (the Vulkan SDK, `glslc`, GLFW, GLM and Racket 8). The tools that take new dumps are in [`tools/dump`](tools/dump/README.md).
 
-Genesis, PC Engine and SNES scenes, one frame each from the game harness, go in
-`<system>/<scene>/assets` (`genesis/`, `pce/`, `snes/`), with the emulator's picture in `tests/reference/<scene>.png`:
-[Importing a scene](tools/dump/README.md#importing-a-scene). The scene's program goes beside its
-`assets`, as `<system>/<scene>/<scene>.zgal`, and `<system>/games.mk` lists the scene's name.
-They are animated from the frames after theirs: Animation, for the [Genesis](genesis/README.md#animation),
-the [PC Engine](pce/README.md#animation) and the [SNES](snes/README.md#animation).
+Genesis, PC Engine, PC Engine CD and SNES scenes, one frame each from the game harness, go in
+`<system>/<scene>/assets` (`genesis/`, `pce/`, `pcecd/`, `snes/`), with the emulator's picture in
+`tests/reference/<scene>.png`: [Importing a scene](tools/dump/README.md#importing-a-scene). The
+scene's program goes beside its `assets`, as `<system>/<scene>/<scene>.zgal`, and `<system>/games.mk`
+lists the scene's name. They are animated from the frames after theirs: Animation, for the
+[Genesis](genesis/README.md#animation), the [PC Engine and PC Engine CD](pce/README.md#animation) and
+the [SNES](snes/README.md#animation).
 
     make                       # builds every game, as build/<game>/<game>
     build/smb3/smb3            # in a window (--help for the options)

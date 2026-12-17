@@ -230,7 +230,7 @@ inputs, caches or artifacts): they stay in a folder of their own outside the rep
 tools on test ROMs written for them (`test/`) and on made-up files. What a game's scene commits
 is what the dump tools write from them: the frame's video memory, its registers and the
 emulator's screenshot. An animated scene ([Genesis](../../genesis/README.md#animation),
-[PC Engine](../../pce/README.md#animation), [SNES](../../snes/README.md#animation)) also commits the
+[PC Engine and PC Engine CD](../../pce/README.md#animation), [SNES](../../snes/README.md#animation)) also commits the
 video memory, colours and sprites that change in the frames after it, and their registers or
 scrolls. Emulator
 cores are built or downloaded from their own projects, pinned (Mesen by its release's checksum,

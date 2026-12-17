@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Tests the PC Engine scenes' animation (pce/pce.zgal's AnimateMemory and AnimateRegisters) against a
-redraw on the CPU.
+"""Tests the PC Engine's and PC Engine CD's scenes' animation (pce/pce.zgal's AnimateMemory and
+AnimateRegisters) against a redraw on the CPU.
 
     tests/pce/animation_test.py COMPARE native|web     run from the repository root, by make
 
@@ -119,5 +119,8 @@ if __name__ == "__main__":
     if len(sys.argv) != 3 or sys.argv[2] not in ("native", "web"):
         sys.exit(__doc__)
     made_up = scene_cases.run("PC Engine animation", "pce_background", made_up_cases, options, *sys.argv[1:])
-    scenes = scene_cases.run_animation("pce", frame_files, draw, WIDTH, HEIGHT, *sys.argv[1:])
-    sys.exit(made_up or scenes)
+    scenes = [
+        scene_cases.run_animation(system, frame_files, draw, WIDTH, HEIGHT, *sys.argv[1:])
+        for system in ("pce", "pcecd")
+    ]
+    sys.exit(made_up or max(scenes))

@@ -1,0 +1,17 @@
+formatVersion=2
+console=PC Engine CD
+core=mednafen_pce_fast
+libraryVersion=v1.31.0.0 58047cf
+pin=58047cfc79f65699b36f7a9042ecf982301c01a0
+recording=winds-of-thunder-20261217T031730Z-59851-0000.gthrec
+coreOptions=pce_fast_initial_scanline=0,pce_fast_last_scanline=241
+pictureOptions=pce_fast_hoverscan=352,pce_fast_initial_scanline=0,pce_fast_last_scanline=241,pce_fast_nospritelimit=disabled,pce_fast_palette=RGB
+frame=4320
+width=256
+height=242
+firstLine=14
+rows=242
+rowBytes=32
+paletteWrites=0
+vramWrites=48
+perLine=yes

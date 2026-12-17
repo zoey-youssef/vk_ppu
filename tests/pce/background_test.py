@@ -3,7 +3,7 @@
 
     tests/pce/background_test.py COMPARE native|web     run from the repository root, by make
 
-The committed scenes have one scroll, one tile map size and one display width, so the cases here are
+The HuCards' scenes have one scroll, one tile map size and one display width, so the cases here are
 random video memory (from a fixed seed) under every tile map size, with registers that change from
 line to line, and the scenes themselves with their sprites turned off. Each is drawn by the
 pce_background program, with validation, and must match every pixel of tools/dump/check-scene.py's

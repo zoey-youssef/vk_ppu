@@ -29,6 +29,8 @@ runs `make test` and `make test-web` on the Mac's.
 - [genesis/README.md](genesis/README.md): the Genesis VDP, its scenes, what it supports and its tests
 - [pce/README.md](pce/README.md): the PC Engine's VDC and VCE, its scenes, what it supports and its tests
 - [snes/README.md](snes/README.md): the SNES PPU, its scenes, what it supports and its tests
+- [pcecd/README.md](pcecd/README.md): the PC Engine CD's scenes, which use the PC Engine's renderer, and
+  how to add one
 - [tools/dump/README.md](tools/dump/README.md): which tool dumps which system, checking and
   importing a scene from the harness, and ROM licensing
 - [tools/dump/genesis.md](tools/dump/genesis.md): the Sega CD dump tools and their files

@@ -1,0 +1,15 @@
+;; Winds of Thunder: the intro's pan down a tower to an army, from the harness's dumps of 950 frames
+;; in a row (assets/animation/info.txt names the recording and the frames).
+;;
+;;     windsofthunder_army
+;;         in a window
+;;     windsofthunder_army --capture-frames 1,2,60 --capture DIR
+;;         those frames headless, as DIR/<frame>.png
+
+(import "../../pce/scene.zgal")
+
+(main PceScene
+  (about "Winds of Thunder's army on a PC Engine VDC written as a compute shader")
+  (window "windsofthunder_army" 256 242)
+  (timestep #:max 1/30 #:fixed 1/60)
+  (capture captured))
