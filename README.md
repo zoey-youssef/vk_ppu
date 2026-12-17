@@ -15,7 +15,7 @@ into the picture (`pictureColor`, `rgb565Color`) and the game's clock (`gameFram
 - [NES](nes/README.md): `smb3`, `batman`
 - [Genesis](genesis/README.md): `musha_floor`, `gleylancer_asteroids`, `truxton_fortress`,
   `truxton_base`, `truxton_lightning`
-- [Sega CD](segacd/README.md), drawn by the Genesis's PPU: `roboaleste_river`
+- [Sega CD](segacd/README.md), drawn by the Genesis's PPU: `roboaleste_river`, `roboaleste_rain`
 - [PC Engine](pce/README.md): `gunhed_fortress`, `gunhed_towers`, `gunhed_boss`
 - [PC Engine CD](pcecd/README.md), drawn by the PC Engine's PPU: `windsofthunder_army`,
   `windsofthunder_serpent`

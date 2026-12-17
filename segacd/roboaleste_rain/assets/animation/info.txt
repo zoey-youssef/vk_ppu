@@ -1,0 +1,3 @@
+recording=robo-aleste-20261217T031022Z-49202-0000.gthrec
+frames=42426-42720
+differentPixels=

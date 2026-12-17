@@ -25,6 +25,11 @@ last frame a scene starts again from the first.
   from twice their size down to their own. The river and its banks are plane A, whose rows the game
   draws as the level scrolls. When the scene starts again the water's waves run on, but the rocks and
   banks jump. The game has shadow/highlight on, but it shows nowhere, as all of plane A has priority.
+- `roboaleste_rain`: the second demo (295 frames, 5 seconds). Robots swing flails and a snake of red
+  machines crosses the screen, in the rain. The rain is plane A, over the field, which is plane B. The
+  smoke of what is shot is sprites in shadow/highlight's two colours, which brighten and darken what is
+  behind them. The frames are those between two flashes of the game's lightning, which light the whole
+  screen. When the scene starts again all of it jumps. The graphics chip draws nothing in it.
 
 Every frame matches the emulator's picture exactly.
 

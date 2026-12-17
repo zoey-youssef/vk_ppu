@@ -1,0 +1,14 @@
+;; Robo Aleste: robots with flails and a snake of red machines in the rain, from the harness's dumps of
+;; 295 frames in a row (assets/animation/info.txt names the recording and the frames).
+;;
+;;     roboaleste_rain                                            in a window
+;;     roboaleste_rain --capture-frames 1,120,200 --capture DIR   those frames headless, as
+;;                                                                 DIR/<frame>.png
+
+(import "../../genesis/scene.zgal")
+
+(main GenesisScene
+  (about "Robo Aleste's battle in the rain on a Genesis VDP written as a compute shader")
+  (window "roboaleste_rain" 320 224)
+  (timestep #:max 1/30 #:fixed 1/60)
+  (capture captured))
