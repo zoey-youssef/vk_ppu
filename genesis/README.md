@@ -26,7 +26,7 @@ The reference for how the hardware behaves is Genesis Plus GX, whose pictures th
 
 Listed in `genesis/games.mk`. A scene is a frame of a game, whose dump is in `genesis/<scene>/assets`,
 and the 119 frames after it, in `assets/animation`. Its program, `genesis/<scene>/<scene>.zgal`, runs
-the `Truxton` app of `genesis/truxton.zgal`: `GenesisGraph` at the picture's size, and the game's clock.
+the `GenesisScene` app of `genesis/scene.zgal`: `GenesisGraph` at the picture's size, and the game's clock.
 After the last frame it starts again from the first, with a visible jump.
 
 All are Truxton. The level is planes A and B scrolled as a whole, and the status column on the right

@@ -4,9 +4,9 @@
 ;;     truxton_base                                           in a window
 ;;     truxton_base --capture-frames 1,2,60 --capture DIR     those frames headless, as DIR/<frame>.png
 
-(import "../truxton.zgal")
+(import "../scene.zgal")
 
-(main Truxton
+(main GenesisScene
   (about "Truxton's base on a Genesis VDP written as a compute shader")
   (window "truxton_base" 320 224)
   (timestep #:max 1/30 #:fixed 1/60)
