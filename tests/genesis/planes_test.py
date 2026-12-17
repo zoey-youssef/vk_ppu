@@ -219,6 +219,11 @@ def cases():
     case = random_case(25, h40=False, window_x=5)
     yield "window left, partial column, H32", *window_bug(case, 0x5B, 0x123)
     yield drawn("window below, 240 lines", random_case(26, tall=True, window_y=0x9D))
+    # With shadow/highlight on, where no tile has priority is in shadow: the window's counts too
+    for h40, window_x in ((True, 0x8A), (False, 0)):
+        case = random_case(27, h40=h40, window_x=window_x, scroll=3)
+        shadows = case.changed({12: case.files["registers.bin"][12] | 8})
+        yield drawn(f"shadows, {'H40' if h40 else 'H32'}", shadows)
 
 
 def options(case):

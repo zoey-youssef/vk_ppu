@@ -21,6 +21,9 @@ spec.loader.exec_module(tool)
 BLACK, RED, GREEN, BLUE = "black", "red", "green", "blue"
 # Each console's brightest red, green and blue, as its core outputs them
 GENESIS = {BLACK: (0, 0, 0), RED: (239, 0, 0), GREEN: (0, 239, 0), BLUE: (0, 0, 239)}
+# Red and blue in shadow, and black and red highlighted
+DARK_RED, DARK_BLUE, GREY, LIGHT_RED = "dark red", "dark blue", "grey", "light red"
+GENESIS |= {DARK_RED: (115, 0, 0), DARK_BLUE: (0, 0, 115), GREY: (115, 117, 115), LIGHT_RED: (239, 117, 115)}
 PCE = {BLACK: (0, 0, 0), RED: (255, 0, 0), GREEN: (0, 255, 0), BLUE: (0, 0, 255)}
 MAGENTA = "magenta"
 SNES = {**PCE, MAGENTA: (255, 0, 255)}
@@ -207,14 +210,54 @@ class Genesis(Frame):
         self.sprites(*full, (-128, 20, 0b1100, 5), (-128, 28, 0, 1), (30, 28, 0, 2))
         self.assertEqual(self.differences((30, 29, 8, 7, GREEN)), [])
 
+    def test_shadow_highlight(self):
+        self.reg[12] |= 8
+        self.vram[8 * 16 : 10 * 16] = [0xEEEE] * 16 + [0xFFFF] * 16
+        self.cram[14] = 0x0E0
+        self.cram[62:] = [0xEEE, 0xEEE]  # Never drawn
+        brighten, darken = 0x6008, 0x6009  # Palette 3's colours 14 and 15
+        # Each cell: planes A and B, a sprite over them (or None), and what shows with and without it
+        low, high, empty = 1, 0x8001, 0x8000
+        cells = (
+            # Without priority the planes are in shadow. A transparent pixel's priority counts.
+            (low, 0, None, DARK_RED, DARK_RED), (low, empty, None, RED, RED), (high, 0, None, RED, RED),
+            (empty, low, None, RED, RED),
+            (low, 0, brighten, RED, DARK_RED), (low, empty, brighten, LIGHT_RED, RED),
+            (low, 0, darken, DARK_RED, DARK_RED), (low, empty, darken, DARK_RED, RED),
+            (0, 0, brighten, BLACK, BLACK), (0, empty, brighten, GREY, BLACK),
+            # A plane in front of the sprite hides its effect, which its own priority puts back
+            (high, 0, darken, RED, RED), (high, 0, 0x8000 | darken, DARK_RED, RED),
+            (high, 0, 0x8000 | brighten, LIGHT_RED, RED),
+            # Sprites: as bright as the planes behind, but for those with priority and colour 14
+            (low, 0, 3, DARK_BLUE, DARK_RED), (low, empty, 3, BLUE, RED), (low, 0, 0x8003, BLUE, DARK_RED),
+            (low, 0, 8, GREEN, DARK_RED),
+        )
+        picture, sprites = [], []
+        for i, (a, b, over, shows, without) in enumerate(cells):
+            column, row = i % 8, 1 + i // 8 * 2
+            self.cell(0xC000, column, row, a)
+            self.cell(0xE000, column, row, b)
+            picture += [(column * 8, row * 8, 8, 8, shows), (column * 8 + 256, row * 8, 8, 8, without)]
+            if over is not None:
+                sprites.append((column * 8, row * 8, 0, over))
+        self.sprites(*sprites)
+        self.assertEqual(self.differences(*picture), [])
+        # Off, the same colours are drawn as they are
+        self.reg[12] &= ~8
+        self.sprites((100, 100, 0, 3))
+        normal = {DARK_RED: RED}
+        picture = [(x - 256, y, w, h, normal.get(c, c)) for x, y, w, h, c in picture[1::2]]
+        picture += [(x + 256, y, w, h, c) for x, y, w, h, c in picture]
+        self.assertEqual(self.differences(*picture, (100, 100, 8, 8, BLUE)), [])
+
     def test_undrawn_features(self):
         """Refused by name, though the picture matches."""
         self.assertEqual(self.differences(), [])
         for register, value, name in (
             (1, 0x04, "display off"), (0, 0x05, "display off"), (1, 0x40, "mode 4"),
             (1, 0xC4, "128 KB"), (0, 0x24, "left column"), (0, 0x00, "reduced colours"),
-            (12, 0x89, "shadow/highlight"), (12, 0x83, "interlace"), (12, 0x85, "interlace"),
-            (12, 0x01, "H40 bits"), (12, 0x80, "H40 bits"), (11, 1, "scroll mode 1"),
+            (12, 0x83, "interlace"), (12, 0x85, "interlace"), (12, 0x01, "H40 bits"),
+            (12, 0x80, "H40 bits"), (11, 1, "scroll mode 1"),
             (16, 0x02, "plane size"), (16, 0x20, "plane size"), (16, 0x13, "plane size"),
             (16, 0x31, "plane size"), (16, 0x33, "plane size"),
         ):
@@ -223,11 +266,11 @@ class Genesis(Frame):
                 with self.assertRaisesRegex(ValueError, f"{name}.* doesn't draw"):
                     self.differences()
                 self.reg[register] = good
-        self.reg[12] |= 8
+        self.reg[12] |= 2
         self.write([])
         result = self.run_script()
         self.assertEqual(result.returncode, 2)
-        self.assertIn("shadow/highlight", result.stderr)
+        self.assertIn("interlace", result.stderr)
 
     def test_changed_after_drawing(self):
         self.cell(0xE000, 2, 1, 1)

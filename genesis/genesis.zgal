@@ -59,12 +59,21 @@
 ;; screen, the first 8 lines' repeated (an invalid mode), one per cell of 8 lines, one per line
 (define scrollLineMasks (array uint 0 7 #xF8 #xFF))
 
-;; A CRAM colour as Genesis Plus GX shows it: each 3-bit channel is doubled to 4 bits, then widened to
-;; RGB565
-(define (cramColor [word : uint]) : vec4
-  (let* ([r (bitand word 14)]
-         [g (bitand (shr word 4) 14)]
-         [b (bitand (shr word 8) 14)])
+;; A pixel's brightness: shadow/highlight (register 12 bit 3) has some in shadow or highlighted
+(define inShadow 0)
+(define normalBrightness 1)
+(define highlighted 2)
+
+;; A CRAM colour as Genesis Plus GX shows it: each 3-bit channel becomes 4 bits, doubled, or as it is in
+;; shadow, or 7 more than it is when highlighted. These are then widened to RGB565.
+(define (cramColor [word : uint] [brightness : uint]) : vec4
+  (let* ([channels (bitand (shr (uvec3 word) (uvec3 1 5 9)) (uvec3 7))]
+         [levels (cond [(= brightness inShadow) channels]
+                       [(= brightness normalBrightness) (* channels (uvec3 2))]
+                       [else (+ channels (uvec3 7))])]
+         [r (.x levels)]
+         [g (.y levels)]
+         [b (.z levels)])
     (rgb565Color (bitor (shl r 1) (shr r 3)) (bitor (shl g 2) (shr g 2)) (bitor (shl b 1) (shr b 3)))))
 
 ;; Walks the sprite table's linked list, in a single invocation as each sprite names the next. A
@@ -160,7 +169,8 @@
 
 ;; Draws the picture, each line with VRAM as it was then. The sprites' list is the exception: it is the
 ;; one the picture started with. A layer's pixel is its CRAM index in bits 0 to 5 and its priority in
-;; bit 6, or 0 where it's transparent.
+;; bit 6, or 0 in those where it's transparent. Bit 7 is its tile's priority, transparent or not, which
+;; shadow/highlight needs.
 (compute-material Vdp
   (workgroup 8 8)
   (bindings
@@ -199,9 +209,10 @@
            [row (bitand (if (not= (bitand entry #x1000) 0) (- 7 y) y) 7)]
            [four (vramWord (+ (* (bitand entry #x7FF) 32) (* row 4) (* (/ column 4) 2)) line)]
            [value (bitand (shr four (* (- 3 (bitand column 3)) 4)) 15)])
-      (if (= value 0)
-          (uint 0)
-          (bitor value (bitand (shr entry 9) #x30) (shl (shr entry 15) 6)))))
+      (bitor (shl (shr entry 15) 7)
+             (if (= value 0)
+                 (uint 0)
+                 (bitor value (bitand (shr entry 9) #x30) (shl (shr entry 15) 6))))))
 
   ;; Plane A's (plane 0) or B's (plane 1) pixel at (x, y) of the screen. left is the plane's left edge
   ;; on this line: past a window on the left.
@@ -250,7 +261,8 @@
                  [cellY (uint (/ (if (not= (bitand sprite.entry #x1000) 0) (- height 1 row) row) 8))]
                  [tile (bitand (+ sprite.entry (* cellX sprite.rows) cellY) #x7FF)])
             ;; entryPixel flips within the cell
-            (entryPixel (bitor (bitand sprite.entry #xF800) tile) (uint column) (uint row) y)))))
+            (bitand (entryPixel (bitor (bitand sprite.entry #xF800) tile) (uint column) (uint row) y)
+                    #x7F)))))
 
   ;; The pixel of the first of line y's sprites that is opaque at x, whatever its priority
   (define (spritesPixel [x : uint] [y : uint]) : uint
@@ -278,18 +290,36 @@
           [windowBelow (not= (bitand (vdpRegister 18) #x80) 0)]
           [inWindow (or (= (>= x windowX) windowRight) (= (>= y windowY) windowBelow))]
           [planeLeft (if windowRight (uint 0) windowX)]
-          [b (planePixel 1 (shl (bitand (vdpRegister 4) 7) 13) 0 x y)]
-          [a (if inWindow
-                 (windowPixel x y)
-                 (planePixel 0 (shl (bitand (vdpRegister 2) #x38) 10) planeLeft x y))]
+          [tileB (planePixel 1 (shl (bitand (vdpRegister 4) 7) 13) 0 x y)]
+          [tileA (if inWindow
+                     (windowPixel x y)
+                     (planePixel 0 (shl (bitand (vdpRegister 2) #x38) 10) planeLeft x y))]
+          [a (bitand tileA #x7F)]
+          [b (bitand tileB #x7F)]
           ;; A is in front of B unless only B has priority. Behind every layer is the backdrop.
           [plane (if (and (not= a 0) (or (>= a 64) (< b 64))) a b)]
           ;; Sprites are in front of the planes unless only a plane has priority
           [sprite (spritesPixel x y)]
-          [front (if (and (not= sprite 0) (or (>= sprite 64) (< plane 64))) sprite plane)]
+          [spriteShows (and (not= sprite 0) (or (>= sprite 64) (< plane 64)))]
+          [spriteColor (bitand sprite 63)]
+          ;; With shadow/highlight on, the planes are in shadow unless either one's tile has priority.
+          ;; Colours 14 and 15 of a sprite's palette 3 aren't drawn: they make what is behind the
+          ;; sprite a step brighter, or put it in shadow.
+          [shadows (not= (bitand (vdpRegister 12) 8) 0)]
+          [planeBrightness (if (and shadows (< (bitor tileA tileB) 128))
+                               (uint inShadow)
+                               (uint normalBrightness))]
+          [effect (and shadows spriteShows (>= spriteColor 62))]
+          [front (if (and spriteShows (not effect)) sprite plane)]
+          [brightness (cond [effect (if (= spriteColor 62) (+ planeBrightness 1) (uint inShadow))]
+                            ;; A sprite is as bright as the planes behind it, but normal if it has
+                            ;; priority, and always in colour 14
+                            [(and spriteShows (or (>= sprite 64) (= (bitand sprite 15) 14)))
+                             (uint normalBrightness)]
+                            [else planeBrightness])]
           [index (if (= front 0) (bitand (vdpRegister 7) 63) (bitand front 63))]
           [color (bitor (shl (at cram.bytes (* index 2)) 8) (at cram.bytes (+ (* index 2) 1)))])
-     (store! picture (ivec2 globalInvocationId.xy) (cramColor color)))))
+     (store! picture (ivec2 globalInvocationId.xy) (cramColor color brightness)))))
 
 ;; An animation (assets/animation, from tools/animation/import-animation.py): what changes in the
 ;; VDP's memory over a run of the game's frames. Blocks of 32 bytes are numbered through VRAM, then

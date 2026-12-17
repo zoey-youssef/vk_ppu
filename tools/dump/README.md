@@ -102,7 +102,7 @@ emulator's picture of it.
      `perLine=no` dump, the game changed something while the picture was drawn), so no renderer
      could match it.
    - Exit 2, the dump can't be checked: its registers turn on a feature the check doesn't draw,
-     which the message names (shadow/highlight, say), or a file is unreadable.
+     which the message names (interlace, say), or a file is unreadable.
 
    On SNES it draws backgrounds in modes 0, 1, 3 and 7, sprites, the windows and colour math, as
    Snes9x does, and compares pixels at the PPU's 5 bits a channel (Snes9x keeps a sixth bit of

@@ -10,13 +10,13 @@ registers while the picture was drawn, it can't reproduce the picture, and no re
 it as a scene.
 
 It draws what plain frames use. Genesis: planes A and B, scrolled as a whole, per line or per
-cell, the window, and sprites with their per-line limits and masking. PC Engine and PC Engine
-CD: the background and sprites with the 16-per-line limit. SNES, as Snes9x draws it: backgrounds
-in modes 0, 1, 3 and 7 (with mosaic and 16 x 16 tiles), sprites with their 32-sprite and 34-tile
-limits and priority rotation, the windows, and colour math with Snes9x's rounding, compared at 5
-bits a channel. A dump whose registers turn on something else is refused by name, whatever its
-picture looks like: GENESIS_UNDRAWN, PCE_UNDRAWN and SNES_UNDRAWN list what is refused, and a SNES
-picture 512 pixels wide (high resolution) is refused too.
+cell, the window, sprites with their per-line limits and masking, and shadow/highlight. PC Engine
+and PC Engine CD: the background and sprites with the 16-per-line limit. SNES, as Snes9x draws it:
+backgrounds in modes 0, 1, 3 and 7 (with mosaic and 16 x 16 tiles), sprites with their 32-sprite
+and 34-tile limits and priority rotation, the windows, and colour math with Snes9x's rounding,
+compared at 5 bits a channel. A dump whose registers turn on something else is refused by name,
+whatever its picture looks like: GENESIS_UNDRAWN, PCE_UNDRAWN and SNES_UNDRAWN list what is refused,
+and a SNES picture 512 pixels wide (high resolution) is refused too.
 
 Exit status: 0 every pixel matches, 1 some differ, 2 the dump can't be checked (refused as above,
 or unreadable).
@@ -113,9 +113,14 @@ class Lines:
 # ---- Genesis: rows of CRAM indices, and each index's colour ----
 
 
-def genesis_colour(word):
-    """CRAM's 0000BBB0GGG0RRR0 as Genesis Plus GX shows it: channel c is the 4-bit level 2c."""
-    r, g, b = (word >> 1 & 7) << 1, (word >> 5 & 7) << 1, (word >> 9 & 7) << 1
+# The brightness of a pixel, when shadow/highlight is on
+SHADOW, NORMAL, HIGHLIGHT = range(3)
+
+
+def genesis_colour(word, brightness=NORMAL):
+    """CRAM's 0000BBB0GGG0RRR0 as Genesis Plus GX shows it: channel c is the 4-bit level 2c, or c in
+    shadow and c + 7 highlighted."""
+    r, g, b = ((c, c * 2, c + 7)[brightness] for c in (word >> 1 & 7, word >> 5 & 7, word >> 9 & 7))
     return rgb(r << 1 | r >> 3, g << 2 | g >> 2, b << 1 | b >> 3)
 
 
@@ -128,7 +133,6 @@ GENESIS_UNDRAWN = (
     ("128 KB video memory", lambda reg: reg[1] & 0x80),
     ("the left column blanked", lambda reg: reg[0] & 0x20),
     ("reduced colours", lambda reg: not reg[0] & 0x04),
-    ("shadow/highlight", lambda reg: reg[12] & 0x08),
     ("interlace", lambda reg: reg[12] & 0x06),
     ("only one of the two H40 bits", lambda reg: reg[12] & 0x81 in (0x01, 0x80)),
     ("the invalid horizontal scroll mode 1", lambda reg: reg[11] & 3 == 1),
@@ -166,7 +170,9 @@ def genesis_line(lines, y, reg, sprite_reg, width, height):
     h40 = bool(reg[12] & 0x81)
     if (width, height) != (320 if h40 else 256, 240 if reg[1] & 8 else 224):
         raise ValueError(f"the registers don't give a {width} x {height} picture")
-    colours = [genesis_colour(word) for word in words(lines.memory("cram.bin", 0, y), ">")]
+    cram = words(lines.memory("cram.bin", 0, y), ">")
+    colours = [[genesis_colour(word, brightness) for word in cram] for brightness in range(3)]
+    shadows = bool(reg[12] & 0x08)
     sizes = {0: 32, 1: 64, 3: 128}
     columns, rows = sizes[reg[16] & 3], sizes[reg[16] >> 4 & 3]
     window_x, window_y = (reg[17] & 31) * 16, (reg[18] & 31) * 8
@@ -201,13 +207,28 @@ def genesis_line(lines, y, reg, sprite_reg, width, height):
                 a = pixel(table[at % 0x8000], x & 7, y & 7)
             else:
                 a = plane((reg[2] & 0x38) << 10, 0, x, y)
-            # Back to front: low-priority B, A, sprites, then the high-priority ones
-            index = reg[7] & 63
+            # Back to front: the backdrop, low-priority B and A, then the high-priority ones
+            index, in_front = reg[7] & 63, False
             for priority in (0, 1):
-                for layer in (b, a, line[x]):
+                for layer in (b, a):
                     if layer[1] and layer[0] == priority:
-                        index = layer[1]
-            out += colours[index]
+                        index, in_front = layer[1], bool(priority)
+            # With shadow/highlight on, the planes are in shadow unless either one's tile there has
+            # priority, be its pixel transparent or not
+            brightness = SHADOW if shadows and not (a[0] or b[0]) else NORMAL
+            priority, sprite = line[x]
+            if sprite and (priority or not in_front):
+                # Colours 14 and 15 of palette 3 aren't drawn, but brighten or shadow what is behind.
+                # Colour 14 of the others is never in shadow, nor is a sprite with priority.
+                if shadows and sprite == 62:
+                    brightness += 1
+                elif shadows and sprite == 63:
+                    brightness = SHADOW
+                else:
+                    index = sprite
+                    if priority or sprite & 15 == 14:
+                        brightness = NORMAL
+            out += colours[brightness][index]
         return bytes(out), overflowed
 
     return draw

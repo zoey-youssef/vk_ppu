@@ -113,6 +113,12 @@ def cases():
     yield drawn("sprites over the window", with_sprites(random_case(32, window_x=0x8A), stacked))
     yield drawn("window priorities", window_priorities())
 
+    # With shadow/highlight on, over shadowed and normal planes: sprites of every palette and priority,
+    # then only those of palette 3, whose colours 14 and 15 brighten and shadow instead
+    for name, palette in (("every palette", 0), ("palette 3", 0x6000)):
+        over = [(*where, entry | palette) for *where, entry in stacked]
+        yield drawn(f"shadow and highlight, {name}", with_sprites(random_case(46).changed({12: 0x89}), over))
+
     # Partly and wholly past each edge of the screen
     edges = [
         sprite(x, y, 4, 4, entry)

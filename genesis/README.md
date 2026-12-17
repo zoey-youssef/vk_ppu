@@ -119,12 +119,14 @@ The files grow with the number of frames: 120 of Truxton take 50 to 115 KB, the 
 - Masking: a sprite at x 0 in the table hides the ones after it on a line where a sprite at another x
   came before it, or where the line before reached its limit of pixels. For the first line, that's the
   last line of the frame before, which a dump doesn't hold: it's taken to have been the same frame.
+- Shadow and highlight (register 12 bit 3): the planes are in shadow where neither's tile has
+  priority, and the pixels in colours 14 and 15 of a sprite's palette 3 aren't drawn but make what is
+  behind them a step brighter or put it in shadow.
 - 320-pixel (H40) and 256-pixel (H32) pictures, 224 or 240 lines high. The scene's program gives the
   size, and its registers must agree.
 
 ## Not supported
 
-- Shadow and highlight (register 12 bit 3), which no scene turns on.
 - Changes to registers, colours, vertical scrolls or the sprite table partway through a frame: the whole
   frame uses one set of values. Only some frames of `truxton_lightning`'s animation need more
   ([Animation](#animation)). VRAM writes partway through are drawn only in animations.
@@ -139,12 +141,12 @@ The files grow with the number of frames: 120 of Truxton take 50 to 115 KB, the 
 - Each scene's frame 1 against the emulator's picture, every pixel.
 - `tests/genesis/planes_test.py` draws the scenes without their sprites, and random memory under
   each supported scroll mode and plane size, with the window on each side, on two sides and over the
-  whole screen, and column scroll beside a window on either side, and compares each with
+  whole screen, column scroll beside a window on either side, and shadows, and compares each with
   `tools/dump/check-scene.py`'s redraw on the CPU. `tests/genesis/sprites_test.py` does the same with
-  made-up sprite lists: sizes and flips, priorities (against the window too), the screen's edges, the
-  limits, masking, and the list's links. Masking on the first line, which that redraw leaves out, is
-  checked against a second redraw without the sprites it hides. The expected and received pictures
-  are in `build/screenshots/genesis_planes` (`build/screenshots-web` for the web).
+  made-up sprite lists: sizes and flips, priorities (against the window too), shadow and highlight, the
+  screen's edges, the limits, masking, and the list's links. Masking on the first line, which that
+  redraw leaves out, is checked against a second redraw without the sprites it hides. The expected and
+  received pictures are in `build/screenshots/genesis_planes` (`build/screenshots-web` for the web).
 - `tests/genesis/animation_test.py` draws made-up animations of random memory, whose frames differ in
   colours, scrolls and registers and write all over VRAM while they are drawn, then frames of each
   scene's animation: some after it starts again, and all that write VRAM while they are drawn. It
