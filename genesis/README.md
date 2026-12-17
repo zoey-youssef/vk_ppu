@@ -27,12 +27,19 @@ The reference for how the hardware behaves is Genesis Plus GX, whose pictures th
 ## Scenes
 
 Listed in `genesis/games.mk`. A scene is a frame of a game, whose dump is in `genesis/<scene>/assets`,
-and the 119 frames after it, in `assets/animation`. Its program, `genesis/<scene>/<scene>.zgal`, runs
+and the frames after it, in `assets/animation`. Its program, `genesis/<scene>/<scene>.zgal`, runs
 the `GenesisScene` app of `genesis/scene.zgal`: `GenesisGraph` at the picture's size, and the game's clock.
 After the last frame it starts again from the first, with a visible jump.
 
-All are Truxton. The level is planes A and B scrolled as a whole, and the status column on the right
-is the window:
+- `musha_floor`: MUSHA's floor (660 frames, 11 seconds), plane B, falls away slab by slab. The game
+  erases each of 24 slabs from the plane's map, always while the picture is being drawn, and draws it
+  tumbling as sprites. Below is a ravine, plane A, whose lava glows by changing its colours. Once the
+  floor has gone, the ravine scrolls by, each of its 20 columns of 16 pixels vertically at its own speed:
+  those at the sides as fast as what's left of the floor, and the middle ones a tenth of that, which
+  makes it look deep. The status lines at the top are the window.
+
+Truxton's level is planes A and B scrolled as a whole, and the status column on the right is the
+window. Its scenes are 120 frames, 2 seconds, each:
 
 - `truxton_fortress`: flying up over the fortress.
 - `truxton_base`: flying up over the base.
@@ -41,9 +48,9 @@ is the window:
 
 ## Animation
 
-All three scenes are animated from dumps of the game's own frames, none by hand. Between frames the
-game scrolls the planes, moves its sprites, uploads their tiles and writes new rows of the level, all
-of which the dumps hold, so a frame can be checked against the emulator's picture of it.
+The scenes are animated from dumps of the games' own frames, none by hand. Between frames a game
+scrolls the planes, moves its sprites, uploads their tiles, changes colours and writes new rows of the
+level, all of which the dumps hold, so a frame can be checked against the emulator's picture of it.
 
 `assets/animation` holds only what changes from frame to frame, in little-endian files that the shader
 reads as they are:
@@ -59,6 +66,10 @@ reads as they are:
 
 The two passes write all of a frame's blocks, registers and writes, so no frame depends on the one
 drawn before.
+
+`musha_floor` is animated from dumps that say what each line was drawn with (`perLine=yes`), and all its
+frames match the emulator's exactly. 4 of them need VRAM writes line by line: a slab is erased while the
+picture is partway down it.
 
 Truxton's dumps are from before the harness's cores logged what each line was drawn with
 (`perLine=no`), and hold the memory at a frame's end. The game writes VRAM and registers while the
@@ -76,8 +87,8 @@ To animate a scene, [import it](../tools/dump/README.md#importing-a-scene), then
 the ones after it, outside this repository, each into a directory named by its number, and import those:
 
 ```sh
-for f in $(seq 1125 1244); do gth dump DATA_DIR RECORDING --frame $f --out DUMPS_DIR/$f; done
-tools/animation/import-animation.py truxton_fortress DUMPS_DIR
+for f in $(seq 7540 8199); do gth dump DATA_DIR RECORDING --frame $f --out DUMPS_DIR/$f; done
+tools/animation/import-animation.py musha_floor DUMPS_DIR
 ```
 
 The game harness's cores now dump `perLine=yes` frames, which say what was written while the picture
@@ -85,7 +96,8 @@ was drawn, so nothing is undone ([tools/dump/README.md](../tools/dump/README.md)
 import takes up to 256 words of VRAM a frame, which `changes.bin` holds. It refuses a frame that writes
 the sprite table, colours or vertical scrolls while its picture is drawn, or changes a register.
 
-The files grow with the number of frames: 120 take 50 to 115 KB.
+The files grow with the number of frames: 120 of Truxton take 50 to 115 KB, and the 660 of
+`musha_floor` 285 KB.
 
 ## Supported
 

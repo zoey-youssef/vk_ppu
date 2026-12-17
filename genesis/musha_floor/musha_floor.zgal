@@ -1,0 +1,13 @@
+;; MUSHA: the floor that falls away in slabs, down to a ravine that then scrolls by, from the harness's
+;; dumps of 660 frames in a row (assets/animation/info.txt names the recording and the frames).
+;;
+;;     musha_floor                                            in a window
+;;     musha_floor --capture-frames 1,120,300 --capture DIR   those frames headless, as DIR/<frame>.png
+
+(import "../scene.zgal")
+
+(main GenesisScene
+  (about "MUSHA's falling floor on a Genesis VDP written as a compute shader")
+  (window "musha_floor" 320 224)
+  (timestep #:max 1/30 #:fixed 1/60)
+  (capture captured))

@@ -1,0 +1,3 @@
+recording=musha-3.gthrec
+frames=7540-8199
+differentPixels=

@@ -12,7 +12,8 @@ supports. They import what they share from `common/ppu.zgal`: showing the pictur
 (`gameFrameDue`, `clockAfterFrame`).
 
 - [NES](nes/README.md): `smb3`, `batman`
-- [Genesis](genesis/README.md): `truxton_fortress`, `truxton_base`, `truxton_lightning`
+- [Genesis](genesis/README.md): `musha_floor`, `truxton_fortress`, `truxton_base`,
+  `truxton_lightning`
 - [PC Engine](pce/README.md): `gunhed_fortress`, `gunhed_towers`, `gunhed_boss`
 - [SNES](snes/README.md): `dkc_jungle`, `fzero_mute_city`
 
