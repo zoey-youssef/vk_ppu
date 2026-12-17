@@ -124,10 +124,10 @@ emulator's picture of it.
    tools/dump/import-scene.py DUMP_DIR truxton_fortress
    ```
 
-   This writes `genesis/truxton_fortress/assets/` (`pce/` for the PC Engine and PC Engine CD, `snes/`
-   for the SNES: the memory files, a `perLine=yes` dump's per-line files, and `info.txt`) and
-   `tests/reference/truxton_fortress.png`. `info.txt` keeps the recording's file name and frame, and
-   drops its path.
+   This writes `genesis/truxton_fortress/assets/` (`pce/` for the PC Engine, `pcecd/` for the PC Engine
+   CD, `snes/` for the SNES: the memory files, a `perLine=yes` dump's per-line files, and `info.txt`)
+   and `tests/reference/truxton_fortress.png`. `info.txt` keeps the recording's file name and frame,
+   and drops its path.
 5. Commit both. The system's `games.mk` lists a scene only once its renderer can draw it.
 
 Both scripts need only Python 3. `import-scene.py` doesn't run the check itself. It writes

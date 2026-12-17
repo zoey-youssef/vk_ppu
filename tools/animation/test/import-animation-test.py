@@ -511,7 +511,7 @@ class ImportPcEngine(Case):
 class ImportPcEngineCd(ImportPcEngine):
     """A PC Engine CD scene, whose dumps differ in the console alone, so it takes the same ones."""
 
-    console = "PC Engine CD"
+    console, directory = "PC Engine CD", "pcecd"
 
     def test_refuses_the_other_console(self):
         """A PC Engine dump among a PC Engine CD scene's."""

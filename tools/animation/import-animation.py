@@ -448,7 +448,6 @@ def import_animation(scene, dumps, root):
             break
     else:
         raise ValueError(f"no scene {scene}")
-    # Not from the directory: pce/ has the PC Engine's scenes and the PC Engine CD's
     scene_info = dict(import_scene.read_info(assets / "info.txt"))
     console = scene_info.get("console")
     if console not in SYSTEMS:

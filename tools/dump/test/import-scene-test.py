@@ -89,7 +89,7 @@ class ImportScene(unittest.TestCase):
 
     def test_layout(self):
         systems = (
-            ("Genesis", "genesis"), ("PC Engine", "pce"), ("PC Engine CD", "pce"), ("SNES", "snes")
+            ("Genesis", "genesis"), ("PC Engine", "pce"), ("PC Engine CD", "pcecd"), ("SNES", "snes")
         )
         for (console, system), per_line in ((s, p) for s in systems for p in (False, True)):
             with self.subTest(console=console, per_line=per_line):
